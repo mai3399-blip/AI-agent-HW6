@@ -1,3 +1,39 @@
+# Homework 6 · Extending the inventory agent
+
+Homework 6 extends the existing Homework 5 inventory agent from commit
+`659f0788f30fcafc9be6418f61a99899a4703b95`. The `main` branch holds that baseline and
+`exercise-2-development` holds the preparation and subsequent implementation.
+
+Implement the tasks in order on `exercise-2-development`:
+
+1. Gradio UI
+2. Sales continue over time
+3. Random supplier messages
+4. Arrival-aware inventory planning
+5. Purchase order cancellation
+
+The [preparation prompt](docs/exercise-2-preparation-prompt.md) is saved separately.
+The four instructor prompts are transcribed from the supplied Homework 5 instructions
+in [prompts/](prompts/). Save the next implementation prompt as
+`prompts/05-gradio-ui.txt` when Task 1 begins.
+
+After each task, run `python -m pytest -q`, regenerate the notebook with
+`python build_notebook.py`, and verify synchronization with
+`python build_notebook.py --check`. Validate the notebook structure and confirm all
+code-cell outputs and execution counts are cleared. For integration tests, set
+`TEST_DATABASE_URL` to a disposable standalone PostgreSQL database.
+
+The assignment calls for extending our existing Homework 5 Supabase project. Decide
+how to isolate Homework 6 before any hosted database changes. Save schema changes
+as new migrations. Keep credentials in environment variables or Colab Secrets.
+Reset and clock controls remain operator actions outside the model tool registry.
+
+The material below documents Homework 5, including its live scenario results. Add
+future Homework 6 run evidence to `scenarios.md`. The educational Academy in
+`bonus/` is retained with the copied baseline and remains outside Homework 6 scope.
+
+---
+
 # Inventory agent · Stage 1
 
 The exercise uses the Supabase project `inventory-agent-hw5` (`fqztfufxfwsacmkthjsq`). Applied versions are listed in [migrations/README.md](migrations/README.md).
