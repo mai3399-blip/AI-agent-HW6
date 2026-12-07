@@ -11,3 +11,6 @@
 | 3 | Clock movement adds dated messages from real suppliers, and identical seeds replay | The PostgreSQL test compares seed 9 across a single advance and a split advance, validates dates and suppliers, and rejects a stale retry. |
 | 3 | A reported delay goes to supplier options as an evidence-based override | The seed 9 West report maps to eight analytical days. The test checks the three-day master lead and rejects a mismatched override. |
 | 3 | Supplier master data remains intact and malicious instructions are reported and ignored | The tests compare master data and exercise a scripted graph whose unauthorized order attempt is rejected under analysis mode. |
+| 4 | 80 on hand and 200 due March 12 reports a March 5 gap and reorder at three days | Isolated PostgreSQL test checks the date and reorder decision; also covers receipts before, on, and after the first shortage. |
+| 4 | USD 300 remaining produces a coverage warning with the existing order due March 12 or after March 15 | Test asserts the warning and March 9 gap, including a receipt on the deadline. |
+| 4 | No open orders preserves the prior deterministic plan | Local fixture asserts 180 West reams for USD 1,008. The handout's 520/USD 2,937 reference is not reproduced by this repository. See the exact calculation in the README. |

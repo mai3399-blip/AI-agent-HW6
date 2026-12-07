@@ -25,3 +25,10 @@ quotes eight days versus West's three-day master lead. The PostgreSQL check
 replays the message sequence using two clock step sizes and checks that a
 scripted unauthorized order after reading a suspicious report is blocked.
 Python 3.12.16 passed 133 tests and 54 subtests against isolated PostgreSQL. The opt-in Chrome test was skipped for this task. The notebook validated with 17 cleared cells.
+## Task 4 · Arrival-aware planning
+
+The no-order Disruption fixture produces 180 West reams for USD 1,008 both
+before and after the projection refactor. The README explains the difference
+from the instructor example. New tests check arrivals around March 5 and the
+deadline and verify the coverage warning when USD 300 cannot fund a basket.
+The first test fixture tried to change the fixed run budget and PostgreSQL rejected it. With an isolated fixture representing reservations, Python 3.12.16 passed 134 tests and 54 subtests. The browser test was skipped for this task. The notebook validated with 17 cleared cells.

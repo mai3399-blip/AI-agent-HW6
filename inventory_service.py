@@ -96,18 +96,23 @@ def demand(snapshot: dict, sku: str, exclusions: list[SalesRecordID]) -> dict:
     }
 
 
+def stock_projection(clock: date, stock: int, window_units: int, receipts: dict[date, int],
+                     days: int, *, carry_shortage_from: date | None = None):
+    """Yield scaled closing balances, applying receipts before demand each day."""
+    # Scale stock by the forecast denominator to avoid rounding at exact zero.
+    available = stock * 90
+    for offset in range(days):
+        day = clock + timedelta(days=offset)
+        balance = available + receipts.get(day, 0) * 90 - window_units
+        yield day, balance
+        available = balance if carry_shortage_from is not None and day >= carry_shortage_from else max(0, balance)
+
+
 def stockout(clock: date, stock: int, window_units: int, receipts: dict[date, int]) -> date | None:
     if not window_units:
         return None
-    # Scale stock by the forecast denominator to avoid rounding at exact zero.
-    available = stock * 90
-    for offset in range(366):
-        day = clock + timedelta(days=offset)
-        available += receipts.get(day, 0) * 90
-        if available < window_units:
-            return day
-        available -= window_units
-    return None
+    return next((day for day, balance in stock_projection(clock, stock, window_units, receipts, 366)
+                 if balance < 0), None)
 
 
 def unit_price(offer: dict, units: int) -> Decimal:
@@ -339,12 +344,18 @@ class InventoryService:
         offer = self._offers(snapshot, supplier).get(sku)
         if offer is None:
             raise ValueError("Supplier does not offer this SKU")
-        daily = demand(snapshot, sku, exclude or [])["daily"]
+        forecast = demand(snapshot, sku, exclude or [])
         lead = offer["effective_lead_days"]
-        position = product["on_hand"] + product["on_order"]
-        point = daily * lead + product["safety_stock"]
+        clock = date.fromisoformat(snapshot["state"]["clock"])
+        arrival = clock + timedelta(days=lead)
+        orders = self.list_orders(UUID(snapshot["state"]["run_id"]))
+        receipts = self._receipts(snapshot, orders, sku)
+        position = product["on_hand"] + sum(units for day, units in receipts.items() if day <= arrival)
+        gap = stockout(clock, product["on_hand"], forecast["units_in_window"], receipts)
+        point = forecast["daily"] * lead + product["safety_stock"]
         return {"reorder_point": str(point), "inventory_position": position,
-                "lead_days": lead, "reorder": position <= point}
+                "lead_days": lead, "reorder": position <= point or (gap is not None and gap < arrival),
+                "supplier_arrival_on": arrival.isoformat(), "stockout_on": gap.isoformat() if gap else None}
 
     def predict_stockout(self, sku: str, exclude: list[SalesRecordID] | None = None) -> dict:
         snapshot = self._snapshot()
@@ -430,18 +441,11 @@ class InventoryService:
 
                 # Count receipts only once they can cover demand. Any unmet demand
                 # before arrival is a gap and cannot be repaired retroactively.
-                projected = product["on_hand"] * 90
-                for offset in range((deadline - clock).days + 1):
-                    day = clock + timedelta(days=offset)
-                    projected += scheduled.get(day, 0) * 90
-                    projected -= window_units
-                    if day < arrival:
-                        projected = max(0, projected)
-                    elif day == arrival:
-                        required = max(0, -projected)
-                    else:
-                        required = max(required, -projected)
-                target = rounded(offer, Decimal(max(required, product["safety_stock"] * 90 - projected)) / 90)
+                balances = [balance for day, balance in stock_projection(
+                    clock, product["on_hand"], window_units, scheduled, (deadline - clock).days + 1,
+                    carry_shortage_from=arrival) if day >= arrival]
+                required = max(0, -min(balances), product["safety_stock"] * 90 - balances[-1])
+                target = rounded(offer, Decimal(required) / 90)
                 cap = product["cap"] - product["reserved_units"]
                 pack = offer["pack"]
                 max_pack = cap // pack * pack
@@ -482,6 +486,8 @@ class InventoryService:
                 result.update(supplier=None, units=0, reason="No feasible basket within budget, cap and deadline")
                 projected_gap = baseline
             result["delivery_gap"] = projected_gap.isoformat() if projected_gap and projected_gap <= deadline else None
+            if best is None or result["reduced"]:
+                result["coverage_warning"] = "Proposed quantity covers less than the deadline needs."
             outcomes.append(result)
 
         return {

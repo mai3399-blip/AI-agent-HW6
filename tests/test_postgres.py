@@ -619,6 +619,52 @@ def test_generated_suspicious_message_cannot_authorize_an_order(database):
         assert service.list_orders(run) == []
 
 
+def test_arrival_aware_reorder_and_deadline_coverage(database):
+    with connect(database, autocommit=True) as conn:
+        service = AgentInventoryService(FixtureRPC(conn))
+        run = reset(conn, "disruption")
+        baseline = service.plan_orders()
+        assert baseline["orders"][0]["supplier"] == "west"
+        assert baseline["outcomes"][0]["units"] == 180 and baseline["total"] == "1008.00"
+
+        order = draft(conn, run, "disruption:west", "west", [line("paper", 200)])
+        service.send_purchase_order(run, order["id"])
+
+        def due(day):
+            conn.execute("update inventory.purchase_orders set due_on=%s where id=%s", (day, order["id"]))
+
+        conn.execute("update inventory.stock set on_hand=80 where sku='paper'")
+        due("2026-03-12")
+        result = service.reorder_point("paper", "west")
+        assert result["stockout_on"] == "2026-03-05" and result["reorder"] is True
+        assert result["inventory_position"] == 80 and result["lead_days"] == 3
+        due("2026-03-04")
+        assert service.reorder_point("paper", "west")["reorder"] is False
+        due("2026-03-05")
+        assert service.predict_stockout("paper")["stockout_on"] == "2026-03-15"
+        due("2026-03-06")
+        assert service.predict_stockout("paper")["stockout_on"] == "2026-03-05"
+
+        conn.execute("update inventory.stock set on_hand=160 where sku='paper'")
+        reserved = draft(conn, run, "fixture:already-committed-budget", "west", [line("paper", 100)])
+        # Represent other commitments while preserving the immutable USD 20,000 run budget.
+        conn.execute("update inventory.purchase_orders set merchandise=%s where id=%s",
+                     (Decimal(20000) - Decimal(order["total"]) - 300, reserved["id"]))
+        for date_due in ("2026-03-12", "2026-03-15", "2026-03-16"):
+            due(date_due)
+            plan = service.plan_orders()
+            assert plan["orders"] == [] and plan["remaining_budget"] == "300.00"
+            assert plan["outcomes"][0]["delivery_gap"] == "2026-03-09"
+            assert "covers less than the deadline needs" in plan["outcomes"][0]["coverage_warning"]
+        due("2026-03-09")
+        assert service.plan_orders()["outcomes"] == []
+        conn.execute("delete from inventory.purchase_orders where id=%s", (reserved["id"],))
+        due("2026-03-15")
+        assert service.plan_orders()["outcomes"][0]["target_units"] == 120
+        due("2026-03-16")
+        assert service.plan_orders()["outcomes"][0]["target_units"] == 180
+
+
 def test_stage4_disruption_and_stock_transitions(database):
     with connect(database, autocommit=True) as conn, conn.transaction(force_rollback=True):
         run_id = reset(conn, "disruption")

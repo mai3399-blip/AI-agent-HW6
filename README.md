@@ -151,6 +151,26 @@ A buyer or supplier contact would verify it in production. Predictable seeds
 make classroom comparisons reproducible. Production would use authenticated
 events from suppliers and audited reconciliation.
 
+## Task 4 · Arrival-aware planning
+
+Reorder point counts receipts through the proposed supplier arrival date and
+flags any shortage before that date. Planning still ranks products by the
+earliest projected stockout. It tests feasible baskets through the deadline
+and reports both projected gaps and insufficient coverage. A delivery on
+the shortage day can cover that day's demand. An order arriving after the
+deadline cannot cover it, and no order can retroactively repair an earlier
+missed sale. Reserving extra inventory uses budget that may be needed for
+more urgent stockouts.
+
+The inherited Disruption fixture proposes 180 reams from West for USD 1,008
+when there are no open orders. It starts at 160 on hand, estimates 20 per day,
+includes March 1–15, and targets 40 safety stock. That requires
+`15 × 20 + 40 − 160 = 180`. West's 20-ream pack, 100-ream minimum, USD 5.60
+unit price, and zero fees produce USD 1,008. The handout's 520 reams and
+USD 2,937 are not reproducible from these inputs. Even 520 units at the seeded
+West terms cost USD 2,912. The prior live model independently selected
+180 reams, which is a recorded model action rather than a calculation test.
+
 ## Homework 5 reference
 
 The material below documents Homework 5, including its live scenario results. Add
