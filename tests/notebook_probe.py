@@ -106,7 +106,7 @@ class SupabaseStub:
         fixtures = {
             "inventory_snapshot": {
                 "state": {"scenario": "injection", "run_id": RUN, "budget": 20000},
-                "products": [], "reserved_budget": 0,
+                "products": [], "offers": [{"supplier": "north", "sku": "paper"}], "reserved_budget": 0,
             },
             "inventory_list_orders": [],
             "inventory_create_draft": {"merchandise": 500, "fee": 0, "shipping": 0, "total": 500},
@@ -118,7 +118,7 @@ stub = SupabaseStub()
 service = app["AgentInventoryService"](stub)
 thread = app["new_thread_id"]("injection", RUN)
 assert app["thread_config"](thread)["recursion_limit"] == 30
-write_args = {"run_id": RUN, "idempotency_key": "injection:north",
+write_args = {"run_id": RUN,
               "supplier": "north", "lines": [{"sku": "paper", "units": 100}]}
 
 
@@ -162,6 +162,7 @@ def followup(saver):
     results = {m.tool_call_id: m for m in messages if isinstance(m, ToolMessage)}
     assert results["write-no-read"].status == "error"
     assert results["write-bad-key"].status == "error"
+    assert "Invalid arguments" in results["write-bad-key"].content and "invented" not in results["write-bad-key"].content
     assert results["write-2"].status == "success"
     assert len([name for name, _ in stub.calls if name == "inventory_create_draft"]) == 1
     assert any(message.content == "Analysis finished." for message in model.seen[0])

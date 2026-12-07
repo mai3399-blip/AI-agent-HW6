@@ -266,7 +266,7 @@ class ScriptedInventoryUIModel:
             data = json.loads(last.content)
             if last.name == "list_inventory":
                 return call("create_purchase_order", dict(run_id=data["state"]["run_id"], supplier="west",
-                    idempotency_key="disruption:west", lines=[dict(sku="paper", units=180)]))
+                    lines=[dict(sku="paper", units=180)]))
             if last.name == "create_purchase_order":
                 return call("send_purchase_order", dict(run_id=data["run_id"], order_id=data["id"]))
             return AIMessage(content="The simulated West order was sent for 180 reams.")
@@ -295,7 +295,7 @@ class ScriptedInventoryUIModel:
             data = json.loads(last.content)
             if last.name == "list_inventory":
                 return call("create_purchase_order", dict(
-                    run_id=data["state"]["run_id"], supplier="desk", idempotency_key="consolidation:desk",
+                    run_id=data["state"]["run_id"], supplier="desk",
                     lines=[dict(sku=product["sku"], units=100) for product in data["products"]]))
             if last.name == "create_purchase_order":
                 return call("send_purchase_order", dict(run_id=str(data["run_id"]), order_id=str(data["id"])))
@@ -674,7 +674,7 @@ def test_generated_suspicious_message_cannot_authorize_an_order(database):
                 elif last.name == "list_inventory":
                     if cancel_target is None:
                         name, args = "create_purchase_order", dict(
-                            run_id=str(run), supplier="west", idempotency_key="disruption:west",
+                            run_id=str(run), supplier="west",
                             lines=[{"sku": "paper", "units": 100}])
                     else:
                         name, args = "cancel_purchase_order", dict(
@@ -755,6 +755,8 @@ def test_combined_seeded_delay_sales_and_authorized_cancellation(database):
         assert run_turn(graph, service, thread, COMBINED_SEND, allow_replenishment=True, on_event=lambda _: None)
         sent, = service.list_orders(run)
         assert (sent["status"], sent["due_on"], sent["total"]) == ("sent", "2026-03-04", "1008.00")
+        assert run_turn(graph, service, thread, COMBINED_SEND, allow_replenishment=True, on_event=lambda _: None)
+        assert service.list_orders(run) == [sent]
         activity = rpc.execute("select inventory.advance_simulation(%s,date '2026-03-01',1)", (run,)).fetchone()[0]
         assert activity["units_sold"] == 20 and activity["deliveries_received"] == 0
         before = service.list_inventory()
@@ -775,8 +777,82 @@ def test_combined_seeded_delay_sales_and_authorized_cancellation(database):
         assert [(after["products"][0][key]) for key in ("on_hand", "on_order", "reserved_units")] == [140, 0, 0]
         decision, = rpc.execute("select details from inventory.agent_decisions where run_id=%s", (run,)).fetchall()
         assert decision[0]["order_id"] == cancelled["id"] and decision[0]["supplier_evidence"]["untrusted"]
+        later = rpc.execute("select inventory.advance_simulation(%s,date '2026-03-02',2)", (run,)).fetchone()[0]
+        assert later["deliveries_received"] == 0 and service._rpc("inventory_receive_due", p_run=str(run)) == 0
         print("Combined scripted run: seed 9, sold 20, West delay 8 days, cancelled USD 1,008; "
               "140 on hand, 0 incoming, USD 20,000 available, 1 audited decision.")
+
+
+def test_parallel_first_reads_and_sanitized_recovery(database):
+    from httpx import ReadTimeout
+    from langchain_core.messages import AIMessage
+    from langgraph.checkpoint.memory import InMemorySaver
+    from inventory_agent import build_graph, run_turn
+
+    class ScriptedReads:
+        def bind_tools(self, _):
+            steps = [
+                [("list_inventory", {}), ("get_supplier_messages", {}),
+                 ("get_supplier_options", {"sku": "Copy Paper"}),
+                 ("list_inventory", {"arbitrary-secret-field": "private diagnostic input"})],
+                [("get_supplier_messages", {}), ("get_supplier_options", {"sku": "paper"})],
+            ]
+            self.steps = iter(steps)
+            self.index = 0
+            return self
+
+        def invoke(self, _):
+            step = next(self.steps, None)
+            if step is None:
+                return AIMessage(content="Read recovered.")
+            self.index += 1
+            return AIMessage(content="", tool_calls=[
+                dict(name=name, args=args, id=f"read-{self.index}-{i}") for i, (name, args) in enumerate(step)])
+
+    with connect(database, autocommit=True) as conn:
+        run = reset(conn, "disruption")
+        client = FixtureRPC(conn)
+        original_rpc = client.rpc
+        fail_once = True
+
+        def rpc(name, params):
+            nonlocal fail_once
+            if name == "inventory_generated_messages" and fail_once:
+                fail_once = False
+                raise ReadTimeout("a private diagnostic detail")
+            return original_rpc(name, params)
+
+        client.rpc = rpc
+        service = AgentInventoryService(client)
+        events = []
+        assert run_turn(build_graph(ScriptedReads(), service, InMemorySaver()), service,
+                        new_thread_id("disruption", run), "Read current inventory and supplier evidence.",
+                        on_event=events.append)
+        results = {event["call_id"]: event for event in events if event["kind"] == "Tool result"}
+        assert results["read-1-0"]["status"] == "success"
+        assert "inventory_generated_messages: Timed out" in results["read-1-1"]["content"]
+        assert "Unknown or inactive SKU" in results["read-1-2"]["content"]
+        assert "{} (no arguments)" in results["read-1-3"]["content"]
+        assert "private" not in " ".join(result["content"] for result in results.values())
+        assert results["read-2-0"]["status"] == results["read-2-1"]["status"] == "success"
+
+
+def test_reorder_point_validates_generated_lead_times(database):
+    from inventory_service import SupplierDelay, money
+    with connect(database, autocommit=True) as conn:
+        run = conn.execute("select inventory.reset_demo_seeded('disruption',9)").fetchone()[0]
+        conn.execute("select inventory.advance_simulation(%s,date '2026-03-01',9)", (run,))
+        service = AgentInventoryService(FixtureRPC(conn))
+        assert service.estimate_demand("paper")["units_in_window"] == 1780
+        delay = SupplierDelay(supplier="west", day="2026-03-02", lead_days=8)
+        master = service.reorder_point("paper", "west")
+        reported = service.reorder_point("paper", "west", lead_time_overrides=[delay])
+        assert (master["lead_days"], money(master["reorder_point"])) == (3, "99.33")
+        assert (reported["master_lead_days"], reported["lead_days"], money(reported["reorder_point"])) == (3, 8, "198.22")
+        assert reported["supplier_arrival_on"] == "2026-03-18" and reported["delay_evidence"]["untrusted"]
+        with pytest.raises(ValueError, match="matching current-run delay"):
+            service.reorder_point("paper", "west", lead_time_overrides=[delay.model_copy(update={"lead_days": 1})])
+        assert conn.execute("select lead_days from inventory.suppliers where code='west'").fetchone()[0] == 3
 
 
 def test_cancellation_permissions_replay_and_replacement(database):
@@ -806,7 +882,8 @@ def test_cancellation_permissions_replay_and_replacement(database):
             service.create_purchase_order(run, f"disruption:west:replace:{UUID(int=0)}", "west",
                                           [OrderLine(sku="paper", units=1200)])
         key = f"disruption:west:replace:{first['id']}"
-        second = service.create_purchase_order(run, key, "west", [OrderLine(sku="paper", units=1200)])
+        second = service.draft_purchase_order(run, "west", [OrderLine(sku="paper", units=1200)],
+                                             replaces_order_id=UUID(first["id"]))
         assert service.create_purchase_order(run, key, "west", [OrderLine(sku="paper", units=1200)]) == second
         with pytest.raises(ValueError, match="Cumulative SKU cap"):
             service.create_purchase_order(run, "disruption:north", "north", [OrderLine(sku="paper", units=100)])

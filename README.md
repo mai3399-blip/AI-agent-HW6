@@ -188,11 +188,13 @@ row and creates no extra audit event. A changed reason or report on retry
 is rejected. The current-run audit remains until an explicit reset replaces
 that simulation. Retired conversation transcripts remain available.
 
-For a legitimate same-supplier replacement, use the stable key
-`scenario:supplier:replace:<cancelled-order-id>`. The database verifies the
-referenced cancelled order and applies the normal budget, pack, and quantity
-checks. A newly selected supplier can use its standard `scenario:supplier`
-key. All actions remain simulated.
+For a legitimate same-supplier replacement, the agent supplies
+`replaces_order_id` from the cancelled order it inspected. The application
+derives the stable key from the current scenario, supplier code, and
+replacement ID. The database verifies the reference and applies the normal
+budget, pack, and quantity checks. Initial orders derive their key from the
+scenario and supplier code. Neither the operator nor the model enters a key.
+All actions remain simulated.
 
 [Run log and live demo guide](scenarios.md) ·
 [Final acceptance matrix](docs/homework-6-acceptance.md) ·

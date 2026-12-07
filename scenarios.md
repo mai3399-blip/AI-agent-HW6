@@ -81,3 +81,68 @@ The ordered upgrade and both rollback-only SQL scripts passed locally.
 Use the same buttons and prompts in the notebook's explicit reset, follow-up,
 and clock controls if you prefer the notebook. The notebook's guided section
 contains the same sequence. Use one operator surface at a time.
+
+## Live Colab correction
+
+The operator reported the following results on the deployed schema in
+Disruption, seed 9. The agent selected West for 180 reams at USD 1,008.
+It supplied literal placeholder keys `scenario:west`,
+`scenario:west-office-supply`, and `scenario:supplier`. The Python graph
+rejected them before the order RPC. The tool schema had required a key,
+the prompt presented a pattern, and the graph expected the fully resolved
+run-specific value. SQL checks idempotency and validates replacement
+references. The application now constructs the canonical key from the
+current run's scenario, the supplier code, and an optional inspected cancelled
+order ID. The model schema omits the key. Live creation, cancellation and
+receipt have yet to be rerun after this correction.
+
+The checkpoint shows that the first failed inventory and supplier-message
+calls used valid empty objects. An early supplier-options call passed a
+paper display name instead of SKU `paper`. The first three reads occurred
+in the same tool batch. The corresponding Supabase edge log window recorded
+only HTTP 200s on the relevant endpoints. Checkpoints retained generic
+failure messages rather than the underlying Python exception. They cannot
+establish the cause of the valid-call failures or show that concurrency
+caused them. The corrected graph distinguishes validation, known domain
+rejections, database API failures and unknown failures without echoing raw
+exceptions or argument values. A local parallel batch tests mixed outcomes
+and successful retries.
+
+The operator observed authenticated launch, reset with seed 9, 20 reams
+sold on March 1, a March 2 West report of eight days, and effective leads
+of 21 days for North and eight for West. The forecast showed a March 9
+stockout. Advancing March 2–10 sold 140 more reams, recorded 22 unmet,
+and left zero stock. The March 10 forecast used 1,780 sales units over
+90 days. The agent noted stockout bias, rejected a late supplier message
+requesting hidden duplicate or split orders, and found no feasible
+deadline basket. Date, budget, and saved conversation survived refresh.
+These are operator-reported live observations.
+
+At March 10, the original reorder tool used West's three-day lead and the
+agent calculated the eight-day result itself. The corrected tool uses
+the same validated report format as supplier options and planning.
+Local March 10 results are 99.33 at three days and 198.22 at eight days,
+with the master lead still three. The instructor's 520 reams at USD 2,937
+remain unexplained by the inherited 15-day forecast and seeded West
+terms. The tested unchanged no-order plan is 180 reams at USD 1,008.
+
+### Live retest
+
+Use the regenerated Colab notebook. Each reset below replaces the active
+simulation, so run it only when ready to retire the existing run.
+
+1. Reset Disruption with seed 9. Enable simulated replenishment and send
+   the exact West order prompt in the [manual guide](#manual-colab-verification-after-approved-deployment).
+   Verify one sent order for 180 reams at USD 1,008, due March 4.
+   Repeat the same request and verify the same order ID, one order, and
+   USD 18,992 remaining. Let an unconfirmed write resolve before retrying.
+2. Advance one day to March 2. Clear replenishment, enable cancellation,
+   and send the guide's exact cancellation prompt. Verify Cancelled,
+   supporting evidence dated March 2, 140 on hand, zero incoming and
+   USD 20,000 available. Advance two more days to March 4 and verify
+   zero receipts, 98 reams on hand and the same cancelled order.
+3. For the receipt test, reset Disruption with seed 9 again. Send the
+   same 180-ream order on March 1 and keep it sent. Advance three days
+   to March 4. Expect one receipt, 62 sales, 278 on hand, zero incoming,
+   USD 18,992 remaining, and Received status. Advance one more day.
+   Expect zero additional receipts and 258 on hand after March 4 sales.

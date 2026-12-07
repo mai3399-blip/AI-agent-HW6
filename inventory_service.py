@@ -8,6 +8,7 @@ from typing import Annotated
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from httpx import NetworkError, TimeoutException
 from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema
 
 
@@ -32,6 +33,14 @@ class SupplierDelay(BaseModel):
     supplier: str
     day: date
     lead_days: Annotated[int, Field(ge=1, le=366)]
+
+
+class InventoryToolInputError(ValueError):
+    """A known domain rejection with a message safe to show in a tool result."""
+
+
+class InventoryRPCError(RuntimeError):
+    """A sanitized inventory endpoint failure."""
 
 
 def decimal(value: int | str | Decimal) -> Decimal:
@@ -219,8 +228,19 @@ class InventoryService:
             }
             message = getattr(error, "message", None)
             if isinstance(message, str) and message in safe_messages:
-                raise ValueError(message) from None
-            raise RuntimeError(f"Inventory RPC failed: {name}") from None
+                raise InventoryToolInputError(message) from None
+            if isinstance(error, TimeoutException):
+                detail = "Timed out waiting for the database API."
+            elif isinstance(error, NetworkError):
+                detail = "Could not connect to the database API."
+            else:
+                detail = {
+                    "42501": "Database permission denied.",
+                    "PGRST202": "RPC is unavailable in the Data API schema cache.",
+                    "PGRST301": "Database API authentication failed.",
+                    "57014": "Database query was cancelled.",
+                }.get(getattr(error, "code", None), "The database API rejected or failed the request.")
+            raise InventoryRPCError(f"{name}: {detail}") from None
         return data
 
     def _snapshot(self) -> dict:
@@ -231,7 +251,7 @@ class InventoryService:
         for product in snapshot["products"]:
             if product["sku"] == sku:
                 return product
-        raise ValueError("Unknown or inactive SKU")
+        raise InventoryToolInputError("Unknown or inactive SKU. Use an SKU from list_inventory.")
 
     @staticmethod
     def _offers(snapshot: dict, supplier: str) -> dict[str, dict]:
@@ -277,7 +297,7 @@ class InventoryService:
                              and row["day"] == override.day.isoformat()
                              and row["reported_lead_days"] == override.lead_days), None)
             if matching is None or override.supplier in evidence:
-                raise ValueError("Use one matching current-run delay report per supplier")
+                raise InventoryToolInputError("Use one matching current-run delay report per supplier. Read get_supplier_messages for its date and lead days.")
             evidence[override.supplier] = {**matching, "untrusted": True}
         return evidence
 
@@ -342,14 +362,16 @@ class InventoryService:
                 "candidates": [{"units": qty, "annual_cost": money(cost), "basket": delivered}
                                for cost, qty, delivered in ranked]}
 
-    def reorder_point(self, sku: str, supplier: str, exclude: list[SalesRecordID] | None = None) -> dict:
+    def reorder_point(self, sku: str, supplier: str, exclude: list[SalesRecordID] | None = None,
+                      lead_time_overrides: list[SupplierDelay] | None = None) -> dict:
         snapshot = self._snapshot()
         product = self._product(snapshot, sku)
         offer = self._offers(snapshot, supplier).get(sku)
         if offer is None:
-            raise ValueError("Supplier does not offer this SKU")
+            raise InventoryToolInputError("Supplier does not offer this SKU. Use a supplier code from get_supplier_options.")
         forecast = demand(snapshot, sku, exclude or [])
-        lead = offer["effective_lead_days"]
+        evidence = self._verified_delays(snapshot, lead_time_overrides).get(supplier)
+        lead = evidence["reported_lead_days"] if evidence else offer["effective_lead_days"]
         clock = date.fromisoformat(snapshot["state"]["clock"])
         arrival = clock + timedelta(days=lead)
         orders = self.list_orders(UUID(snapshot["state"]["run_id"]))
@@ -358,7 +380,8 @@ class InventoryService:
         gap = stockout(clock, product["on_hand"], forecast["units_in_window"], receipts)
         point = forecast["daily"] * lead + product["safety_stock"]
         return {"reorder_point": str(point), "inventory_position": position,
-                "lead_days": lead, "reorder": position <= point or (gap is not None and gap < arrival),
+                "lead_days": lead, "master_lead_days": offer["lead_days"], "delay_evidence": evidence,
+                "reorder": position <= point or (gap is not None and gap < arrival),
                 "supplier_arrival_on": arrival.isoformat(), "stockout_on": gap.isoformat() if gap else None}
 
     def predict_stockout(self, sku: str, exclude: list[SalesRecordID] | None = None) -> dict:
@@ -386,6 +409,20 @@ class InventoryService:
             "inventory_create_draft", p_run=str(run_id), p_key=idempotency_key,
             p_supplier=supplier, p_lines=[line.model_dump() for line in lines],
         ))
+
+    def draft_purchase_order(self, run_id: UUID, supplier: str, lines: list[OrderLine],
+                             replaces_order_id: UUID | None = None) -> dict:
+        """Create a model-requested draft with an application-generated key."""
+        snapshot = self._snapshot()
+        state = snapshot["state"]
+        if state["run_id"] != str(run_id):
+            raise InventoryToolInputError("Stale run")
+        if not self._offers(snapshot, supplier):
+            raise InventoryToolInputError("Unknown supplier code. Use the supplier field from get_supplier_options.")
+        key = f"{state['scenario']}:{supplier}"
+        if replaces_order_id is not None:
+            key += f":replace:{replaces_order_id}"
+        return self.create_purchase_order(run_id, key, supplier, lines)
 
     def send_purchase_order(self, run_id: UUID, order_id: UUID) -> dict:
         return self._display_order(self._rpc("inventory_send_order", p_run=str(run_id), p_order=str(order_id)))

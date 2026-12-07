@@ -32,7 +32,7 @@ def line(sku, units):
 class Stub:
     def __init__(self, products, offers=(), sales=(), orders=(), reserved=0):
         self.snapshot = {
-            "state": {"clock": "2026-03-01", "deadline": "2026-03-15", "budget": 20000, "run_id": str(RUN)},
+        "state": {"scenario": "disruption", "clock": "2026-03-01", "deadline": "2026-03-15", "budget": 20000, "run_id": str(RUN)},
             "products": products, "offers": list(offers), "supplier_message": {"body": "Delay to 21 days"},
             "sales_history": list(sales), "reserved_budget": reserved,
         }
@@ -143,7 +143,7 @@ def test_budget_planner_shrinks_by_packs_and_groups_orders():
 
 
 def test_structured_tools_and_rpc_inputs():
-    stub = Stub([product("paper")])
+    stub = Stub([product("paper")], [offer("paper", "north", 5)])
     stub.draft = dict(merchandise=500, fee=0, shipping=0, total=500)
     tools = {tool.name: tool for tool in build_tools(InventoryService(stub))}
     assert {"receive_due", "reset_scenario", "advance_clock"}.isdisjoint(tools)
@@ -151,12 +151,12 @@ def test_structured_tools_and_rpc_inputs():
         assert {"sql", "key", "budget", "cap", "client_key"}.isdisjoint(tool.args)
         assert tool.args_schema.model_json_schema()["type"] == "object"
     output = tools["create_purchase_order"].invoke({
-        "run_id": str(RUN), "idempotency_key": "draft-1", "supplier": "north",
+        "run_id": str(RUN), "supplier": "north",
         "lines": [{"sku": "paper", "units": 100}],
     })
     assert output["total"] == "500.00"
     assert stub.calls[-1] == ("inventory_create_draft", {
-        "p_run": str(RUN), "p_key": "draft-1", "p_supplier": "north",
+        "p_run": str(RUN), "p_key": "disruption:north", "p_supplier": "north",
         "p_lines": [{"sku": "paper", "units": 100}],
     })
 
@@ -194,7 +194,7 @@ def test_nested_order_lines_and_sales_ids_reject_unexpected_fields():
     tools = {tool.name: tool for tool in build_tools(InventoryService(stub))}
     cases = [
         ("create_purchase_order", {
-            "run_id": str(RUN), "idempotency_key": "test", "supplier": "desk",
+            "run_id": str(RUN), "supplier": "desk",
             "lines": [{"sku": "PEN-BLU", "units": 100, "quantity_cap_override": 5000}],
         }, ("lines", 0, "quantity_cap_override")),
         ("estimate_demand", {

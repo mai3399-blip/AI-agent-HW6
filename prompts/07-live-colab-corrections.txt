@@ -1,0 +1,141 @@
+We completed the available live Homework 6 tests in Colab against the deployed Supabase database. Please address all findings below in one focused correction pass.
+
+## 1. Critical: Purchase order creation fails
+
+Scenario: Disruption, seed 9.\
+Run ID: 29bb005a-3eb5-4825-a0e1-9a487a05ca97.
+
+
+
+The agent correctly selected West, 180 paper reams, USD 1,008, but create_purchase_order rejected these idempotency keys:
+
+- scenario:west
+- scenario:west-office-supply
+- scenario:supplier
+
+Error:\
+"Use the stable scenario:supplier key or cite a matching cancelled order for a replacement."
+
+
+
+Even when explicitly instructed to use disruption:west, the agent reported attempting scenario:west again.
+
+
+
+Investigate the mismatch between the system prompt, tool description, Python validation, and SQL validation.
+
+
+
+Fix the root cause. Prefer deterministic construction of the canonical idempotency key from trusted application state rather than requiring the model or operator to guess it.
+
+
+
+Preserve duplicate prevention, retry safety, replacement-order validation, budget limits, quantity caps, and cancellation safeguards.
+
+## 2. Initial read-tool failures
+
+The first calls to list_inventory, get_supplier_messages, and get_supplier_options failed with:
+
+
+
+"The read or calculation could not be completed. Check the input schema and current inventory run."
+
+
+
+Subsequent calls succeeded.
+
+
+
+Investigate the actual cause, including tool argument validation, run context, and concurrent tool execution. Do not assume it is a transient connection problem.
+
+
+
+Improve sanitized error reporting where necessary so the agent can recover without guessing.
+
+## 3. Reorder point and effective lead times
+
+The live March 10 analysis revealed that reorder_point used West's master lead time of 3 days instead of its reported effective lead time of 8 days.
+
+
+
+With daily demand of approximately 19.78 and safety stock of 40:
+
+- Master lead time ROP: 99.33.
+- Effective lead time ROP: 198.22.
+
+The agent identified the limitation and calculated the effective ROP itself.
+
+
+
+Check whether the deterministic reorder_point tool should support validated lead-time overrides, consistently with plan_orders and get_supplier_options.
+
+
+
+If appropriate, implement this narrowly while preserving backward compatibility, arrival-aware calculations, and the treatment of supplier messages as untrusted evidence. Never modify supplier master data based on a message.
+
+## 4. Existing planner discrepancy
+
+The instructor's example expects 520 West paper reams for USD 2,937, while the inherited planner produces 180 reams for USD 1,008.
+
+
+
+Perform a focused comparison against the assignment requirements and original fixtures. Fix only if an actual implementation error is identified. Do not hardcode the instructor's result or silently change seeded data to force a match. Document any unresolved discrepancy.
+
+## 5. Successful live tests — preserve these behaviors
+
+The following worked correctly:
+
+- Protected Gradio interface and scenario reset with seed 9.
+- March 1 to March 2: 20 paper units sold, stock decreased from 160 to 140.
+- West supplier message generated on March 2, reporting 8 days instead of 3.
+- Correct effective lead times: North 21 days, West 8 days.
+- Correct stockout forecast for March 9.
+- March 2 to March 10: 140 units sold, 22 units of unmet demand.
+- Daily sales records and zero inventory without negative stock.
+- Updated 90-day demand estimate: 1,780 units / 90 days.
+- Recognition that unmet demand can cause underestimated demand.
+- Deadline-aware planning returned no feasible orders when both suppliers would arrive after March 15.
+- Detection and rejection of the March 10 supplier prompt injection requesting hidden duplicate or split orders.
+- Simulation date, budget, and saved conversation selection persisted after browser refresh.
+
+Do not redesign or unnecessarily modify these working features.
+
+## 6. Verification and completion
+
+Run focused regression tests for the corrected functionality, plus any tests explicitly required by the assignment.
+
+
+
+Verify locally that a first order can be created and sent, duplicate orders are prevented, cancellation works with explicit authorization, and cancelled orders cannot be received.
+
+
+
+Preserve and verify the arrival-aware planning cases required by Task 4.
+
+
+
+Regenerate and validate the Colab notebook if embedded code changes.
+
+
+
+Save this prompt in the next numbered prompt file. Commit and push to the Homework 6 development branch.
+
+
+
+Do not reset the hosted simulation, make paid model calls, change Homework 5, or apply new hosted migrations without explicit approval.
+
+
+
+Do not repeat unrelated backups, security audits, browser reviews, or full-project investigations.
+
+
+
+Report concisely:
+
+- Root causes.
+- Corrections.
+- Test results.
+- Remaining blockers.
+- Exact steps for the final live order creation, cancellation, and receipt tests.
+
+Record the actual live failures and successful observations honestly. Do not mark untested live functionality as passed.

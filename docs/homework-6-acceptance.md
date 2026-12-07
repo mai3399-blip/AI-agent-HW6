@@ -22,8 +22,18 @@ Hosted migrations 03–05 were applied on December 7, 2026 after a successful
 isolated restore of a private encrypted backup. Existing table fingerprints
 matched after every migration. Final read-only verification covered the schema,
 service-role read RPCs, RLS, privileges, security advisor and checkpoint versions.
-The combined live model scenario remains pending. See the [deployment
-record](../migrations/README.md) and [live verification guide](../scenarios.md).
+The live Colab checkpoint confirmed the sales, delay, planning, injection
+response and browser restoration portions of the scenario. Order creation
+failed at the original application key guard, so live cancellation and
+receipt verification remain pending. See the [deployment record](../migrations/README.md)
+and [live correction and retest guide](../scenarios.md#live-colab-correction).
+
+After the correction, both local Python 3.12.16 and 3.13.18 passed 139 tests
+and 54 subtests against isolated PostgreSQL. The opt-in browser test was
+outside this correction run. Regressions cover first send and identical
+replay, cancellation authorization, exclusion from receipts, arrival-aware
+planning, and the validated March 10 reorder point. All 17 generated
+notebook code cells validated with cleared outputs and counts.
 
 ## Final local verification
 
