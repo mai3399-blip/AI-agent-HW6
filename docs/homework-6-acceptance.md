@@ -18,14 +18,12 @@
 | 5 | An authorized agent can cancel a sent order after a supplier delay | The combined scripted test and Chrome workflow use seed 9; the earlier unauthorized attempt is rejected, the authorized action cancels, and the database records the report and reason. |
 | Submission | One recorded run combining Tasks 2, 3 and 5 | [Run log with actual scripted observations, recovery and manual Colab steps](../scenarios.md). Live integrated evidence remains pending. |
 
-The approved deployment and final live Colab run remain pending. Local verification
-uses the same graph and migrated PostgreSQL schema with scripted model outputs.
-
-Hosted preflight confirmed the target and the two Homework 5 migration versions.
-It captured baseline state and checkpoint counts and found no active client
-sessions or runner lock at the time of sampling. Migrations 03–05 and their
-read-only post-deployment verification are pending confirmation of a usable
-recovery point. See the [deployment record](../migrations/README.md).
+Hosted migrations 03–05 were applied on December 7, 2026 after a successful
+isolated restore of a private encrypted backup. Existing table fingerprints
+matched after every migration. Final read-only verification covered the schema,
+service-role read RPCs, RLS, privileges, security advisor and checkpoint versions.
+The combined live model scenario remains pending. See the [deployment
+record](../migrations/README.md) and [live verification guide](../scenarios.md).
 
 ## Final local verification
 

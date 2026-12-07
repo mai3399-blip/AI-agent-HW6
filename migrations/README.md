@@ -2,9 +2,9 @@
 |---|---|---|
 | `01_inventory_stage_one.sql` | `20261126195404` | Applied to `fqztfufxfwsacmkthjsq` |
 | `02_inventory_checkpoints.sql` | `20261126195600` | Applied to `fqztfufxfwsacmkthjsq` |
-| `03_continuous_sales.sql` | Pending | Local development only. Adds unmet demand and a transactional operator clock. |
-| `04_seeded_supplier_messages.sql` | Pending | Local development only. Persists the seed and generated messages, with a read-only current-run RPC. |
-| `05_cancel_simulated_orders.sql` | Pending | Local development only. Adds cancellation audit fields, a service-role RPC and replacement validation. |
+| `03_continuous_sales.sql` | `20261207190744` | Applied. Verified the clock function, zero historical unmet units, and matching existing data. |
+| `04_seeded_supplier_messages.sql` | `20261207190802` | Applied. Verified the seeded reset function, seed 0 on the existing run, zero generated messages, and matching existing data. |
+| `05_cancel_simulated_orders.sql` | `20261207190818` | Applied. Verified the cancellation RPC, empty cancellation metadata on existing orders, and matching existing data. |
 
 ## Deployment plan
 
@@ -19,11 +19,33 @@ These samples do not guarantee that a closed or idle client will stay quiet
 through deployment. Keep operator sessions closed and recheck immediately
 before applying migration 03.
 
-Deployment is approved but has not started. The backup dashboard requires
-authentication and the connector has no backup-listing capability. The restore
-point or a verified private logical backup must be confirmed before changes.
-The security advisor's baseline consisted of informational RLS-enabled-without-
-policy findings on 15 private tables. Post-deployment comparisons are pending.
+### Backup and deployment verification · December 7, 2026
+
+The Free Plan project was backed up with a private OpenPGP-encrypted logical
+export. The archive contains the inventory and checkpoint rows, original
+migration SQL and function definitions, and a table schema manifest. It is
+stored outside Git in a Windows access-restricted directory alongside the
+local recovery key and restore verifier. Source fingerprints before and after
+capture matched. A disposable PostgreSQL restore reproduced all 15 tables,
+including checkpoint blobs and pending writes, and matched column definitions,
+constraints, indexes, RLS settings and the archived function definitions.
+
+After each hosted migration, fingerprints of the pre-existing columns on all
+15 original tables matched the backup. The run remained Disruption on March 7,
+with one received order, 2,160 sales rows, two decisions, 122 checkpoint rows,
+122 blobs and 212 writes. Checkpoint migration versions remained 0–9.
+No reset, live-model request or destructive hosted test was performed.
+
+All 16 application tables have RLS enabled with no policies by design.
+Anonymous and authenticated roles have no application schema usage, table
+access or RPC execution. The eight public inventory RPCs are invoker functions
+with a fixed search path and service-role execution. Private operator functions
+deny service-role execution. Read-only service-role calls to the snapshot,
+order list and generated-message RPCs succeeded. All catalog constraints
+are validated. The final security advisor reported 16 informational
+`rls_enabled_no_policy` entries, up from 15 with the addition of the private
+message table, and no warning or critical findings.
+[Advisor explanation](https://supabase.com/docs/guides/database/database-linter?lint=0008_rls_enabled_no_policy)
 
 1. Confirm the existing Homework 5 project and obtain explicit approval for
    applying 03, 04, and 05. Stop Homework 5, Homework 6, and any other operator
@@ -41,7 +63,7 @@ policy findings on 15 private tables. Post-deployment comparisons are pending.
    recovery using the captured restore point or a tested corrective migration.
    Restoring the project can discard later writes and requires separate approval.
 
-The migrations preserve the existing run, orders, sales and checkpoint rows.
+The migrations preserved the existing run, orders, sales and checkpoint rows.
 Existing sales get zero unmet units by default. Earlier elapsed days without
 sales are not backfilled. Existing orders retain status and have empty cancellation
 metadata. The old clock SQL signature still returns a date but now processes
