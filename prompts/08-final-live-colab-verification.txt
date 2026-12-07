@@ -1,0 +1,24 @@
+The final live Colab verification is complete.
+
+
+
+Update `scenarios.md` with a concise record of the successful combined Homework 6 scenario (Disruption, seed 9):
+
+- March 1: Created and sent 180 paper reams from West for USD 1,008.
+- Repeated the request without creating a duplicate order.
+- March 2: Recorded 20 units sold and received West's delay report (8 days instead of 3).
+- Successfully cancelled the original order based on the reported delay and explicit operator authorization.
+- Verified budget restoration to USD 20,000 and no receipt of the cancelled order.
+- March 5: Created a replacement order for 180 reams.
+- March 8: Received the replacement order successfully.
+- Verified the original order remained Cancelled, the replacement was Received, and subsequent sales and inventory balances were consistent.
+
+Update the relevant acceptance statuses based on these live results. Keep existing documented limitations accurate.
+
+
+
+Save this prompt, commit and push the documentation changes.
+
+
+
+Do not change code, run additional tests, regenerate the notebook, modify Supabase, or expand unrelated documentation. Keep this task short and focused.

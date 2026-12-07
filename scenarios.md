@@ -49,7 +49,7 @@ model responses. The integration test is `test_combined_seeded_delay_sales_and_a
 | Inspect current operations | The retained order was cancelled. Paper had 140 on hand and 0 incoming. USD 20,000 was available and no replacement was created. |
 
 These results come from a scripted model. They demonstrate the graph, data
-and operator workflow. The corresponding live model run remains pending.
+and operator workflow. The final live results are recorded below.
 The first cancellation test run exposed a missing UUID import in the test
 harness. After correcting it, the final run passed on both Python versions.
 Python 3.12.16 passed 138 tests and 54 subtests including Chrome. Python 3.13.18
@@ -93,8 +93,8 @@ the prompt presented a pattern, and the graph expected the fully resolved
 run-specific value. SQL checks idempotency and validates replacement
 references. The application now constructs the canonical key from the
 current run's scenario, the supplier code, and an optional inspected cancelled
-order ID. The model schema omits the key. Live creation, cancellation and
-receipt have yet to be rerun after this correction.
+order ID. The model schema omits the key. The final live run verified the
+corrected order lifecycle below.
 
 The checkpoint shows that the first failed inventory and supplier-message
 calls used valid empty objects. An early supplier-options call passed a
@@ -126,7 +126,18 @@ with the master lead still three. The instructor's 520 reams at USD 2,937
 remain unexplained by the inherited 15-day forecast and seeded West
 terms. The tested unchanged no-order plan is 180 reams at USD 1,008.
 
-### Live retest
+### Final live Colab result
+
+The operator verified the combined scenario in Disruption with seed 9.
+
+| Simulated date | Observed result |
+|---|---|
+| March 1 | Created and sent one West order for 180 paper reams at USD 1,008. Repeating the request created no duplicate. |
+| March 2 | Recorded 20 units sold and received West's report of eight days instead of three. The operator explicitly authorized cancellation based on that report. The original order was cancelled, the budget returned to USD 20,000, and the cancelled order was never received. |
+| March 5 | Created a replacement order for 180 reams. |
+| March 8 | Received the replacement. The original remained Cancelled, the replacement was Received, and subsequent sales and inventory balances were consistent. |
+
+### Live retest procedure
 
 Use the regenerated Colab notebook. Each reset below replaces the active
 simulation, so run it only when ready to retire the existing run.

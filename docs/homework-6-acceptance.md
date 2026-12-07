@@ -15,18 +15,18 @@
 | 4 | USD 300 remaining produces a coverage warning with the existing order due March 12 or after March 15 | Test asserts the warning and March 9 gap, including a receipt on the deadline. |
 | 4 | No open orders preserves the prior deterministic plan | Local fixture asserts 180 West reams for USD 1,008. The handout's 520/USD 2,937 reference is not reproduced by this repository. See the exact calculation in the README. |
 | 4 | Earlier relevant tests pass | Existing pricing, budget, restrictions, persistence and scenario tests run in the full suite. Receipt expectations changed only for Task 2 sales and automatic delivery. |
-| 5 | An authorized agent can cancel a sent order after a supplier delay | The combined scripted test and Chrome workflow use seed 9; the earlier unauthorized attempt is rejected, the authorized action cancels, and the database records the report and reason. |
-| Submission | One recorded run combining Tasks 2, 3 and 5 | [Run log with actual scripted observations, recovery and manual Colab steps](../scenarios.md). Live integrated evidence remains pending. |
+| 5 | An authorized agent can cancel a sent order after a supplier delay | Verified in live Colab with seed 9. Explicit authorization cancelled the original West order after its delay report, restored USD 20,000, and prevented receipt. The replacement was received while the original remained Cancelled. |
+| Submission | One recorded run combining Tasks 2, 3 and 5 | [Final live Colab run](../scenarios.md#final-live-colab-result) verified first send, duplicate prevention, sales, the seeded delay, cancellation, and replacement receipt. |
 
 Hosted migrations 03–05 were applied on December 7, 2026 after a successful
 isolated restore of a private encrypted backup. Existing table fingerprints
 matched after every migration. Final read-only verification covered the schema,
 service-role read RPCs, RLS, privileges, security advisor and checkpoint versions.
-The live Colab checkpoint confirmed the sales, delay, planning, injection
-response and browser restoration portions of the scenario. Order creation
-failed at the original application key guard, so live cancellation and
-receipt verification remain pending. See the [deployment record](../migrations/README.md)
-and [live correction and retest guide](../scenarios.md#live-colab-correction).
+The earlier live Colab run confirmed sales, delay, planning, injection
+response and browser restoration. Order creation failed at the original
+application key guard. The final live run verified the corrected lifecycle.
+See the [deployment record](../migrations/README.md) and
+[live correction and retest guide](../scenarios.md#live-colab-correction).
 
 After the correction, both local Python 3.12.16 and 3.13.18 passed 139 tests
 and 54 subtests against isolated PostgreSQL. The opt-in browser test was
