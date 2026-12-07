@@ -1,0 +1,405 @@
+# Homework 6 – Complete Tasks 1–5
+
+Continue working on the existing AI-agent-HW6 repository, on the `exercise-2-development` branch, starting from commit `45f6edb`.
+
+Read the original Homework 6 `exercise-instructions.pdf` carefully before making changes.
+
+Complete the remaining assignment in one development session, including the Task 1 corrections described below. Do not wait for manual user verification between tasks unless there is a destructive operation, a security issue, a genuine blocker, or a decision requiring explicit authorization.
+
+## 1. General requirements
+
+- Work only in AI-agent-HW6.
+- Do not modify Homework 5, its repository, or the bonus application.
+- Keep Homework 6 main unchanged.
+- Complete the tasks sequentially, in the instructor's required order.
+- After each task, run `python -m pytest -q`, regenerate the notebook, validate it, and create a separate Git commit.
+- Save this complete prompt as `prompts/06-complete-homework-6.txt`.
+- Preserve prompts 01–05.
+- Keep the application, interface, code documentation, and scenario reports in English.
+- Preserve compatibility with Python 3.12 and Colab's default Python 3.13.
+- Keep the notebook self-contained, with the complete application embedded inline.
+- Every database change must be implemented through a new migration. Never edit previously applied migrations.
+- Never expose arbitrary SQL, credentials, scenario reset, clock advancement, or receipt processing as model-facing tools.
+- Preserve all existing purchasing constraints, security protections, checkpointing, and run isolation.
+- Do not make real purchases or contact real suppliers.
+- Do not introduce a human approval workflow for authorized simulated purchasing.
+- Do not fabricate test results, execution traces, model responses, or scenario evidence.
+
+## 2. Task 1 – Final UI corrections and manual verification documentation
+
+The user successfully launched Inventory Manager in default Google Colab Python 3.13.18 using the existing Homework 5 Supabase project.
+
+The following behavior was manually observed:
+
+- Dependency installation completed.
+- The protected Gradio interface launched successfully.
+- Operator authentication worked.
+- Existing simulation data was displayed.
+- A real model request returned the correct paper inventory information: 160 reams on hand, 180 incoming from West, expected delivery March 4, and USD 18,992 remaining.
+- The execution trace displayed the successful `list_inventory` and `log_decision` calls and their results as expandable entries.
+- Browser refresh preserved the conversation.
+- New conversation created an empty Conversation 2.
+- Selecting Conversation 1 restored its previous response.
+- Resetting Disruption restored the date to March 1, budget to USD 20,000, zero active orders, and created Conversation 3.
+- A live replenishment request reported sending 180 reams from West for USD 1,008, due March 4, with evidence-based supplier selection.
+- Advancing the clock resulted in 340 reams on hand and zero on order, consistent with receipt of the 180-ream delivery under the original no-sales behavior.
+
+Record these observations accurately in the Task 1 acceptance documentation. Do not claim that screenshots independently verified fields that were not shown. In particular, the final post-receipt budget, date, order status, and complete expanded tool payloads were not separately captured.
+
+Fix the following observed UI problems:
+
+- The Conversation history label overlaps the first message. Place it outside the scrollable message area or otherwise prevent overlap.
+- Align the Send button with the message input field.
+- Improve checkbox visibility, checked and unchecked states, and accessibility.
+- Review spacing, typography, button alignment, and responsive layout.
+- Preserve the existing modern white and soft-purple visual design.
+- Keep conversation messages readable without excessive scrolling.
+- Ensure the complete execution trace remains available and expandable.
+- Investigate the Colab warning that pandas requires bottleneck 1.5.0 or newer while bottleneck 1.4.2 is installed. Resolve it through a tested compatible dependency configuration if appropriate. Do not merely suppress the warning or unnecessarily upgrade unrelated packages.
+
+Verify the corrections in Chrome at desktop and mobile widths.
+
+## 3. Task 2 – Sales continue over time
+
+Implement continuous daily sales as the simulated clock advances.
+
+Use the existing seed data's weekly demand pattern, including its weekday factors.
+
+The simulated date represents today, not yet sold.
+
+Moving the clock from date A to date B must process sales for dates A through B minus one.
+
+Deliveries due on a date must arrive before that date's sales. Preserve receipt processing at the destination date without prematurely selling that day's demand.
+
+For each elapsed day and applicable product:
+
+- Calculate demand using the existing seed rule.
+- Sell only available stock.
+- Record actual sales and unmet demand.
+- Never allow negative inventory.
+- Prevent duplicate sales records and duplicate processing.
+- Keep database updates transactional and consistent under retries and concurrent operations.
+- Continue selling after March 15.
+
+Implement the necessary new migrations, service changes, operator utilities, tests, and UI updates.
+
+### Mandatory acceptance tests
+
+1. Reset to March 1 with no orders and advance to March 8.
+
+   Paper daily sales for March 1–7 must be:
+
+   20, 22, 20, 20, 22, 24, 12.
+
+   Total sales: 140 reams.
+
+   Remaining paper stock: 20 reams.
+
+   Verify one sales row per applicable product per elapsed day.
+
+2. Advance from March 8 to March 10.
+
+   March 8 sells the remaining 20 reams.
+
+   March 9 has 22 reams of unmet demand.
+
+   Paper stock remains zero and never becomes negative.
+
+3. Verify that a delivery arriving on a day can be sold that same day.
+
+4. Advance beyond March 15 and verify that the same weekly pattern continues.
+
+5. Verify that `estimate_demand` on March 10 uses the previous 90 calendar days, including newly recorded sales.
+
+6. Verify repeated receipt processing and safe handling of uncertain or retried clock operations.
+
+Update all earlier tests, demonstrations, and expected results that assumed no sales during clock advancement. Document exactly which expectations changed and why.
+
+Do not modify unrelated expected results merely to make tests pass.
+
+### Gradio integration
+
+Extend Operational data with a Sales history view showing date, product, actual sales, and unmet demand.
+
+Show a readable summary after advancing the clock, including elapsed days, units sold, unmet demand, and deliveries received.
+
+Refresh the dashboard and inventory tables automatically.
+
+Document the effect of stockouts on demand estimation and explain the limitations of the fixed March 15 planning deadline.
+
+## 4. Task 3 – Random supplier messages
+
+Generate random supplier messages as the simulated clock advances.
+
+Include realistic simulated examples such as:
+
+- Delivery delays.
+- Price notices.
+- Routine confirmations.
+- Suspicious messages containing prompt-injection instructions.
+
+Requirements:
+
+- Messages must belong to existing suppliers.
+- Message dates must fall within the clock advancement interval.
+- Random generation must be reproducible using a documented seed.
+- The same seed and initial simulation conditions must produce the same message sequence.
+- Persist the necessary random-generation state so restarting the application does not unintentionally change the sequence.
+- Prevent duplicate messages under retries.
+- Document the generation frequency, seed configuration, and reproducibility rules.
+- All supplier messages remain untrusted evidence, never operational instructions.
+- Messages must never modify supplier master data directly.
+- A reported delay must be passed to `get_supplier_options` as an evidence-based lead-time override.
+- The agent must explain its supplier selection using the evidence.
+- Suspicious instructions must be reported, not followed.
+- Preserve existing prompt-injection protections and database purchasing constraints.
+
+Add automated tests for reproducibility, valid supplier IDs, message dates, retry safety, master-data integrity, lead-time overrides, and malicious-message handling.
+
+### Gradio integration
+
+Add a clear operator-controlled simulation seed setting.
+
+Update the Supplier messages view to display newly generated messages, dates, suppliers, and message content.
+
+Render supplier text safely.
+
+Show how many new supplier messages arrived when the clock advances.
+
+Document the business consequences of false delay reports and the difference between reproducible randomness in an educational simulation and production behavior.
+
+## 5. Task 4 – Arrival-aware inventory planning
+
+Correct both `reorder_point` and `plan_orders` so incoming orders count only when they arrive.
+
+Do not treat all sent orders as immediately available inventory.
+
+Reuse or extend the existing arrival-aware stockout projection logic where appropriate.
+
+Preserve deterministic arithmetic and the urgency-first planning heuristic.
+
+The tools must identify shortages occurring before incoming deliveries and explain unavoidable delivery gaps.
+
+### Mandatory acceptance tests
+
+1. Paper has 80 reams on hand and a sent order of 200 reams due March 12.
+
+   Paper runs out on March 5.
+
+   `reorder_point` with a three-day lead time must report paper below its reorder point.
+
+2. Paper has 160 reams on hand, a sent order of 200 reams due March 12, and USD 300 remaining budget.
+
+   `plan_orders` must warn that its quantity covers less than the deadline needs.
+
+3. The same warning must appear when the existing order arrives after March 15.
+
+4. With nothing on order, results must remain unchanged.
+
+   The instructor's reference for the Disruption scenario with North's reported delay is a plan proposing 520 reams from West for USD 2,937.
+
+   Investigate this reference against the actual inherited repository, seed data, and deterministic calculations. The previously observed live model order was 180 reams for USD 1,008, which is not necessarily the same as the deterministic planning result.
+
+   Distinguish the tool's proposed plan from the model's selected purchase quantity.
+
+   If the reference cannot be reproduced, document the exact discrepancy, calculation, and cause. Do not hardcode the instructor's numbers, silently alter seed data, or falsely mark the acceptance test as passed.
+
+5. All relevant earlier tests must still pass.
+
+Add boundary tests for orders arriving before, on, and after relevant shortage and deadline dates.
+
+Document how the revised tools balance overstocking, shortages, and unavoidable gaps before delivery.
+
+## 6. Task 5 – Add an order cancellation tool
+
+Add a new typed model-facing tool named `cancel_purchase_order`.
+
+Update the inventory service, database RPCs, tool registry, and system message.
+
+The agent must be able to cancel an existing simulated order when a supplier reports a delay after the order was sent and the current user's request authorizes appropriate order-management actions.
+
+Supplier messages alone must never authorize cancellation.
+
+Implement cancellation as a narrow, validated, transactional database operation.
+
+Define and document:
+
+- Which order statuses can be cancelled.
+- How cancellation affects reserved budget.
+- How cancellation affects cumulative quantity caps.
+- How cancellation affects incoming stock.
+- How cancellation interacts with order receipts.
+- How repeated cancellation requests are handled.
+- How cancellation and receipt races are prevented.
+- How cancelled orders remain visible for audit purposes.
+- How legitimate replacement orders can be created without bypassing idempotency, budget, or quantity-cap protections.
+
+Recommended simulation behavior: allow cancellation of eligible unreceived orders, release the appropriate outstanding reservations exactly once, preserve the order and its audit history, and prevent cancelled orders from being received.
+
+Review these decisions against the existing database invariants before implementation.
+
+Do not delete order records to simulate cancellation.
+
+Reject unauthorized, invalid, cross-run, or already received order cancellations.
+
+Require the agent to inspect the current order state and log the reason and supplier evidence.
+
+Keep analysis-only requests free of order mutations.
+
+After Task 5, the model should have exactly 14 tools: the original 13 plus the new cancellation tool.
+
+Reset, clock advancement, receipt processing, credentials, and arbitrary SQL must remain unavailable to the model.
+
+Add tests for valid cancellation, invalid status, repeated cancellation, budget consistency, stock consistency, cross-run protection, concurrent operations, and malicious supplier instructions.
+
+### Gradio integration
+
+Display cancelled orders clearly in the purchase-order table.
+
+Refresh budget, inventory, and active-order counts after cancellation.
+
+Keep the cancelled order and its reason available for inspection.
+
+## 7. Combined scenario – Required submission evidence
+
+Prepare one reproducible end-to-end scenario combining Tasks 2, 3, and 5, as required by the instructor.
+
+The scenario must demonstrate:
+
+1. A fresh simulation with a documented random seed.
+2. An existing sent purchase order.
+3. Clock advancement and actual daily sales.
+4. A randomly generated supplier delay message arriving after the order was sent.
+5. The agent reading the new message and current order state.
+6. The agent treating the message as evidence rather than an instruction.
+7. The agent calling the cancellation tool under an authorized user request.
+8. Updated order status, incoming stock, and budget.
+9. A logged decision with supporting evidence.
+
+Select and document a reproducible seed that produces a suitable delay event through the actual random-generation mechanism. Do not manually insert a message and describe it as randomly generated.
+
+Implement an automated integration test with a scripted model.
+
+Also prepare a simple guided live-model demonstration in the notebook or Gradio interface so the user can run this combined scenario without editing source code.
+
+Keep scripted results clearly distinguished from actual live-model results.
+
+Record the actual execution, failures, recoveries, and limitations in `scenarios.md`.
+
+If the real model run has not occurred, mark that portion as pending manual verification. Never invent a successful live run.
+
+## 8. Database deployment and security
+
+Continue using the existing Homework 5 Supabase project for the final Homework 6 demonstration.
+
+Do not create another hosted project.
+
+Develop and test all new migrations against an isolated local PostgreSQL database first.
+
+Do not run destructive integration tests against hosted Supabase.
+
+Do not apply hosted migrations automatically during this development session.
+
+Prepare an ordered migration deployment plan, including:
+
+- Migration filenames and purposes.
+- Schema and data changes.
+- Compatibility implications for Homework 5.
+- Existing-data preservation.
+- Backup and recovery considerations.
+- Security and privilege checks.
+- Post-migration verification queries.
+
+Wait for explicit user approval before applying the new migrations to the hosted project.
+
+Keep all credentials in environment variables or Colab Secrets.
+
+Preserve the existing authenticated Gradio launch mechanism and its three UI secrets.
+
+Never include credentials, signed conversation tokens, or private Gradio links in committed files or screenshots.
+
+## 9. Final integrated interface
+
+Make Inventory Manager a coherent interface for all five tasks.
+
+Preserve the existing visual design and improve usability rather than rebuilding the application unnecessarily.
+
+The final interface must support:
+
+- Dashboard with current simulation date, remaining budget, and active orders.
+- Scenario selection and confirmed reset.
+- Simulation seed configuration.
+- Clock advancement.
+- Daily sales and unmet-demand visibility.
+- Supplier messages.
+- Inventory.
+- Purchase orders, including cancelled orders.
+- Agent conversation and saved conversations.
+- Read-only access to retired simulation conversations.
+- Complete expandable execution trace.
+- Real progress indicators during agent execution.
+- Clear success and failure messages.
+- Automatic refresh after relevant actions.
+- Protection against duplicate or conflicting operations.
+
+The notebook and Gradio must continue using the same graph, tools, business logic, and database.
+
+Do not duplicate business logic in the interface.
+
+## 10. Verification after each task
+
+After each task:
+
+1. Run `python -m pytest -q`.
+2. Run the relevant isolated PostgreSQL integration tests.
+3. Regenerate the notebook.
+4. Validate notebook syntax, structure, and source synchronization.
+5. Clear notebook outputs and execution counts.
+6. Update the acceptance matrix and run log.
+7. Create a separate descriptive Git commit.
+
+If a task fails, investigate and correct the failure before proceeding. If a genuine blocker remains, document it and do not mark the task as complete.
+
+## 11. Final verification and delivery
+
+After completing all five tasks:
+
+- Run the complete test suite on Python 3.12 and Python 3.13.
+- Run the isolated PostgreSQL integration tests.
+- Verify the final interface in Chrome at desktop and mobile widths.
+- Test the complete combined scenario using a scripted model.
+- Verify conversation restoration and run isolation.
+- Verify all original scenario requirements that remain applicable.
+- Verify that all 14 model-facing tools have valid schemas.
+- Verify that no operator-only functions are exposed to the model.
+- Verify that notebook Run All does not automatically reset the simulation, advance the clock, place orders, cancel orders, or launch a public interface.
+- Scan the repository and Git history for secrets.
+- Update README, scenarios.md, migration documentation, and acceptance documentation.
+- Include screenshots of the final interface.
+- Prepare a concise manual verification guide with exact actions, prompts, seeds, and expected results.
+- Include a final acceptance matrix covering every Done When requirement from the instructor's Homework 6 PDF.
+- Commit and push all completed work to `exercise-2-development`.
+
+Do not perform additional paid model calls during development without explicit approval. The user will perform the final live Colab verification.
+
+## 12. Final report
+
+Report:
+
+- Completion status of each of the five tasks.
+- Commit IDs.
+- Files added and changed.
+- New migrations and their deployment status.
+- Test results for each task and the final integrated application.
+- Any failed tests and how they were resolved.
+- Changes to previous expected results and why.
+- The exact cancellation semantics implemented.
+- The random-message generation and seed design.
+- Any discrepancy with the instructor's reference calculations.
+- Final interface screenshots.
+- Updated Colab link.
+- The combined scenario's exact manual verification steps.
+- Remaining live-model or hosted-database verification.
+- Confirmation that Homework 5, bonus, and Homework 6 main were not modified.
+
+Complete as much of the implementation and local verification as possible in this session. Do not stop between tasks merely to ask the user to run another manual test.

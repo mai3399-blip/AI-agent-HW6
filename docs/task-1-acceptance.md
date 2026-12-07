@@ -56,7 +56,25 @@ The browser test uses loopback port 7860.
 
 ## Live Colab verification
 
-After the hosted Homework 5/6 isolation decision, confirm the model and project
+The operator reported a successful launch in default Colab Python 3.13.18
+against the existing Homework 5 project. Dependencies installed, the protected
+link required authentication, and the interface displayed existing simulation
+data. The live answer reported 160 paper reams on hand, 180 incoming from West
+on March 4, and USD 18,992 remaining. The trace showed successful expandable
+`list_inventory` and `log_decision` calls. Refresh preserved the conversation.
+New Conversation created empty Conversation 2 and selecting Conversation 1
+restored its answer. Resetting Disruption showed March 1, USD 20,000, zero
+active orders, and Conversation 3. A live replenishment turn reported 180
+reams sent from West for USD 1,008 due March 4 and explained the supplier choice.
+After advancing time, the observed stock was 340 on hand and zero on order
+under the original receipt-only behavior. The final budget, date, order status,
+and complete expanded tool payloads were not separately captured.
+
+The follow-up layout puts the conversation heading above the log, aligns the
+composer controls, and uses native checkboxes with a visible focus ring.
+Bottleneck 1.5.0 meets the reported pandas minimum without changing pandas.
+
+After approved deployment of subsequent tasks, confirm the model and project
 credentials in an authorized Colab session. Verify the protected tunnel displays
 a login before it displays inventory, then verify a read-only live model turn and
 reload. Exercise reset, clock, and replenishment against the agreed simulation

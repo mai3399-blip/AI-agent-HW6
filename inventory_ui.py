@@ -56,6 +56,11 @@ UI_CSS = """
 .inventory-table th { background: #f2f0ff; color: #24205c; }
 .inventory-table p { padding: 6px 8px; }
 .inventory-status { min-height: 1.5rem; }
+.inventory-compose { align-items: flex-end !important; }
+.inventory-compose #send-message { align-self: flex-end; }
+.inventory-card input[type=checkbox] { appearance: auto; accent-color: #514bd7;
+  width: 1.125rem; height: 1.125rem; flex: 0 0 auto; }
+.inventory-card input[type=checkbox]:focus-visible { outline: 2px solid #514bd7; outline-offset: 3px; }
 #operation-status:has(.inventory-status:empty) { display: none; }
 @media(max-width:600px) {
   #inventory-workspace { display: grid !important; grid-template-columns: minmax(0, 1fr); }
@@ -369,10 +374,12 @@ def create_inventory_ui(manager):
                     with gr.Row():
                         show_code = gr.Button("Show current code")
                         import_code = gr.Button("Restore from code")
-                chat = gr.Chatbot(height=325, label="Conversation history", sanitize_html=True, allow_tags=False,
+                gr.Markdown("### Conversation history")
+                chat = gr.Chatbot(height=360, label="Conversation history", show_label=False,
+                                  sanitize_html=True, allow_tags=False,
                                   buttons=["copy"], feedback_options=None, elem_id="inventory-chat",
                                   placeholder="Ask about current stock, suppliers, or replenishment.")
-                with gr.Row():
+                with gr.Row(elem_classes=["inventory-compose"]):
                     message = gr.Textbox(label="Message", placeholder="Ask about inventory…", scale=5,
                                          elem_id="inventory-message", interactive=False)
                     send = gr.Button("Send", variant="primary", elem_id="send-message", interactive=False)
