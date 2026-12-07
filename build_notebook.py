@@ -250,9 +250,10 @@ def build():
     markdown("""
         ## Advance the simulated clock and receive due orders
 
-        Run each operator action separately. Clock advancement is cumulative. If its
-        outcome is uncertain, inspect the date before retrying. Receiving already received
-        orders is safe and has no additional effect.
+        Advancing the clock processes sales on elapsed days and receives deliveries through
+        the destination date. The destination day's sales are still pending. If a clock
+        request has an uncertain outcome, inspect the date before requesting another advance.
+        The separate receipt action demonstrates that repeating receipt has no further effect.
     """)
     code("""
         if globals().get("runner") is not None:
@@ -346,7 +347,8 @@ def build():
 
         For stock transitions, run Disruption, inspect the draft and send responses in the
         trace, then inspect current outcomes. Advance the clock to the order's due date and
-        receive it. Compare stock before and after. Receive again to check for zero new receipts.
+        compare stock before and after, accounting for elapsed sales. Use the receipt action
+        again to check for zero new receipts.
         For conversation persistence, save a thread ID and a known reply. Restart the runtime,
         open a session, and restore the exact same ID without resetting. Compare the saved reply.
 

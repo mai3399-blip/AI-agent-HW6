@@ -407,15 +407,21 @@ def reset_for_notebook(connection, scenario: str) -> str:
     return new_thread_id(scenario, row["run_id"])
 
 
-def advance_for_notebook(connection, thread_id: str, days: int) -> str:
-    if type(days) is not int or days < 1:
-        raise ValueError("Advance by positive whole days")
-    _, run_id = _thread_parts(thread_id)
+def advance_simulation(connection, run_id: UUID, expected_date: str, days: int) -> dict:
+    if type(days) is not int or not 1 <= days <= 366:
+        raise ValueError("Advance by 1 to 366 whole days")
     try:
-        clock = connection.execute("select inventory.advance_clock(%s,%s) as clock", (run_id, days)).fetchone()["clock"]
+        with connection.cursor(row_factory=dict_row) as cursor:
+            cursor.execute("select inventory.advance_simulation(%s,%s::date,%s) as result",
+                           (run_id, expected_date, days))
+            return cursor.fetchone()["result"]
     except Exception:
         raise RuntimeError("Clock update outcome is unconfirmed. Inspect the simulated date before retrying.") from None
-    return clock.isoformat()
+
+
+def advance_for_notebook(connection, thread_id: str, days: int, expected_date: str) -> dict:
+    _, run_id = _thread_parts(thread_id)
+    return advance_simulation(connection, run_id, expected_date, days)
 
 
 def receive_for_notebook(service: InventoryService, thread_id: str) -> int:

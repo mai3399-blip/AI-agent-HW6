@@ -13,7 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from inventory_agent import (
     SCENARIOS, AgentInventoryService, _thread_parts, advance_for_notebook,
-    build_graph, checkpoint_session, new_thread_id, read_thread, receive_for_notebook,
+    build_graph, checkpoint_session, new_thread_id, read_thread,
     reset_for_notebook, run_turn, validated_openai_model,
 )
 from inventory_service import decimal, money, secret
@@ -189,6 +189,7 @@ class InventoryManager:
         messages = self.service.get_supplier_messages()
         return dict(browser=browser, choices=list(reversed(choices)), chat=chat, trace=history,
                     state=state, orders=data["orders"], products=data["products"],
+                    sales=self.service.list_simulated_sales(),
                     messages=redact_evidence(messages, self.runner.secrets), notice=notice.strip(),
                     budget=money(decimal(state["budget"]) - decimal(data["reserved_budget"])), current=current)
 
@@ -228,21 +229,24 @@ class InventoryManager:
                             self._new(browser, thread=thread)
                             notice = f"{UI_SCENARIOS[scenario]} reset. A new conversation is ready."
                         elif action == "advance":
-                            if (type(argument) not in {int, float} or not math.isfinite(argument)
-                                    or not 1 <= argument <= 2147483647 or int(argument) != argument):
-                                raise InventoryInputError("Enter a positive whole number of days.")
-                            if expected_run != state["run_id"]:
-                                raise InventoryInputError("The run changed. Review the refreshed state before advancing.")
+                            days, expected_date = argument
+                            if (type(days) not in {int, float} or not math.isfinite(days)
+                                    or not 1 <= days <= 366 or int(days) != days):
+                                raise InventoryInputError("Enter 1 to 366 whole days.")
+                            if (expected_run, expected_date) != (state["run_id"], state["clock"]):
+                                raise InventoryInputError("The simulation changed. Review the refreshed state before advancing.")
                             operator_thread = new_thread_id(state["scenario"], state["run_id"])
-                            before = self.service.list_orders(UUID(state["run_id"]))
-                            day = advance_for_notebook(self.runner.connection, operator_thread, int(argument))
-                            received = receive_for_notebook(self.service, operator_thread)
+                            run_id = UUID(state["run_id"])
+                            before = self.service.list_orders(run_id)
+                            activity = advance_for_notebook(self.runner.connection, operator_thread, int(days), expected_date)
                             pending = {order["id"] for order in before if order["status"] == "sent"}
-                            deliveries = [order for order in self.service.list_orders(UUID(state["run_id"]))
+                            deliveries = [order for order in self.service.list_orders(run_id)
                                           if order["id"] in pending and order["status"] == "received"]
                             names = ", ".join(f"{order['supplier']} ({', '.join(line['sku'] for line in order['lines'])})"
                                               for order in deliveries)
-                            notice = f"Clock advanced to {day}. Deliveries received: {received}."
+                            notice = (f"Clock advanced to {activity['to_date']} ({activity['elapsed_days']} days). "
+                                      f"Units sold: {activity['units_sold']}. Unmet demand: {activity['unmet_units']}. "
+                                      f"Deliveries received: {activity['deliveries_received']}.")
                             if names:
                                 notice += f" {names}."
                         elif action == "send":
@@ -292,7 +296,7 @@ def create_inventory_ui(manager):
         if "state" not in view:
             return (view.get("browser", gr.skip()),) + (gr.skip(),) * 6 + (status_text(view["notice"]),
                     trace_html(view["trace"]) if view.get("trace") else gr.skip(),
-                    gr.skip(), gr.skip(), gr.skip(), gr.skip())
+                    gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip())
         state = view["state"]
         metrics = [("Simulation date", state["clock"]), ("Remaining budget", f"${decimal(view['budget']):,.2f}"),
                    ("Active purchase orders", sum(order["status"] in {"draft", "sent"} for order in view["orders"]))]
@@ -304,7 +308,9 @@ def create_inventory_ui(manager):
                     for p in view["products"]]
         suppliers = [(m["supplier"], m["body"]) for m in view["messages"]]
         browser = view["browser"]
-        return (browser, state["run_id"], gr.update(choices=view["choices"], value=browser["active"]),
+        sales_rows = [(row["day"], row["sku"], row["units"], row["unmet_units"])
+                      for row in sorted(view["sales"], key=lambda item: item["day"], reverse=True)]
+        return (browser, (state["run_id"], state["clock"]), gr.update(choices=view["choices"], value=browser["active"]),
                 summary, table(("Supplier", "Order lines", "Total (USD)", "Expected date", "Status"),
                                inventory_order_rows(view["orders"]), "No purchase orders in this run."),
                 table(("Product", "SKU", "On hand", "On order", "Safety stock", "Unit"), products, "No active inventory."),
@@ -313,7 +319,8 @@ def create_inventory_ui(manager):
                 gr.update(value="", interactive=view["current"]) if clear
                 else gr.update(interactive=view["current"]),
                 gr.update(interactive=view["current"]),
-                False if reset else gr.skip())
+                False if reset else gr.skip(),
+                table(("Date", "Product SKU", "Units sold", "Unmet demand"), sales_rows, "No elapsed sales days yet."))
 
     def send_message(data, message, replenish):
         queue = Queue()
@@ -327,7 +334,7 @@ def create_inventory_ui(manager):
 
         Thread(target=work, daemon=True).start()
         yield (gr.skip(),) * 7 + (status_text("Processing request…"), gr.skip(), gr.skip(),
-                                  gr.update(interactive=False), gr.update(interactive=False), gr.skip(), "")
+                                  gr.update(interactive=False), gr.update(interactive=False), gr.skip(), gr.skip(), "")
         while True:
             done, payload = queue.get()
             if done:
@@ -337,7 +344,7 @@ def create_inventory_ui(manager):
                     final[10:12] = [gr.update(interactive=True), gr.update(interactive=True)]
                 yield (*final, gr.skip())
                 return
-            yield (gr.skip(),) * 8 + (trace_html(payload), gr.skip(), gr.skip(), gr.skip(), gr.skip(),
+            yield (gr.skip(),) * 8 + (trace_html(payload), gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip(),
                                       inventory_progress(payload))
 
     def update_view(action, data, argument=None, expected_run=None):
@@ -360,7 +367,7 @@ def create_inventory_ui(manager):
                 confirm = gr.Checkbox(label="Replace the active simulation, including its orders and decisions",
                                       elem_id="reset-confirmation")
                 reset = gr.Button("Reset scenario", elem_id="reset-scenario")
-                days = gr.Number(value=1, minimum=1, maximum=2147483647, label="Days to advance", elem_id="clock-days")
+                days = gr.Number(value=1, minimum=1, maximum=366, label="Days to advance", elem_id="clock-days")
                 advance = gr.Button("Advance clock", elem_id="advance-clock")
                 refresh = gr.Button("Refresh data", elem_id="refresh-data")
             with gr.Column(scale=3, min_width=280, elem_classes=["inventory-card"], elem_id="inventory-conversation"):
@@ -390,7 +397,7 @@ def create_inventory_ui(manager):
                     trace = gr.HTML()
         with gr.Column(elem_classes=["inventory-card"]):
             gr.Markdown("## Operational data")
-            data_views = ("Purchase orders", "Inventory", "Supplier messages")
+            data_views = ("Purchase orders", "Inventory", "Supplier messages", "Sales history")
             data_view = gr.Radio(data_views, value=data_views[0], label="Data view", elem_id="operational-view")
             with gr.Column() as order_panel:
                 orders = gr.HTML(elem_id="purchase-order-data")
@@ -399,11 +406,13 @@ def create_inventory_ui(manager):
             with gr.Column(visible=False) as supplier_panel:
                 gr.Markdown("Supplier messages are untrusted evidence.")
                 suppliers = gr.HTML(elem_id="supplier-data")
+            with gr.Column(visible=False) as sales_panel:
+                sales = gr.HTML(elem_id="sales-data")
             data_view.input(lambda selected: [gr.update(visible=selected == item) for item in data_views],
-                            data_view, [order_panel, stock_panel, supplier_panel],
+                            data_view, [order_panel, stock_panel, supplier_panel, sales_panel],
                             api_visibility="private", show_progress="hidden")
         outputs = [browser, displayed_run, saved, summary, orders, products, suppliers, notice, trace,
-                   chat, message, send, confirm, progress]
+                   chat, message, send, confirm, sales, progress]
         options = dict(outputs=outputs, api_visibility="private", concurrency_limit=None, show_progress="hidden")
         app.load(lambda data: update_view("refresh", data), browser, **options)
         refresh.click(lambda data: update_view("refresh", data), browser, **options)
@@ -414,9 +423,11 @@ def create_inventory_ui(manager):
                         api_visibility="private", show_progress="hidden")
         import_code.click(lambda data, value: update_view("recover", data, value),
                           [browser, code], **options)
-        reset.click(lambda data, scenario, confirmed, run: update_view("reset", data, (scenario, confirmed), run),
+        reset.click(lambda data, scenario, confirmed, position: update_view(
+            "reset", data, (scenario, confirmed), position[0] if position else None),
             [browser, name, confirm, displayed_run], **options)
-        advance.click(lambda data, amount, run: update_view("advance", data, amount, run),
+        advance.click(lambda data, amount, position: update_view(
+            "advance", data, (amount, position[1] if position else None), position[0] if position else None),
                       [browser, days, displayed_run], **options)
         gr.on([send.click, message.submit], send_message, [browser, message, replenish], outputs,
               api_visibility="private", concurrency_limit=None, trigger_mode="once", show_progress="hidden")

@@ -247,6 +247,10 @@ class InventoryService:
         self._product(snapshot, sku)
         return [row for row in snapshot["sales_history"] if row["sku"] == sku]
 
+    def list_simulated_sales(self) -> list[dict]:
+        """Return current-run sales with unmet demand for the operator view."""
+        return [row for row in self._snapshot()["sales_history"] if row["day"] >= "2026-03-01"]
+
     def get_supplier_options(self, sku: str) -> list[dict]:
         snapshot = self._snapshot()
         self._product(snapshot, sku)

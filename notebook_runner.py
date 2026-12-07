@@ -263,12 +263,11 @@ class ScenarioRunner:
             from datetime import date, timedelta
 
             before = self._snapshot(self.thread_id)["date"]
-            after = advance_for_notebook(self.connection, self.thread_id, days)
+            result = advance_for_notebook(self.connection, self.thread_id, days, before)
             expected = (date.fromisoformat(before) + timedelta(days=days)).isoformat()
             evidence = {"operation": "Advance the simulated clock", "initial_date": before,
-                        "days": days, "expected_date": expected, "observed_date": str(after),
-                        "status": "PASS" if str(after) == expected else "FAIL",
-                        "limitation": "Clock advancement does not receive orders or consume stock."}
+                        "days": days, "expected_date": expected, "observed_date": result["to_date"],
+                        "status": "PASS" if result["to_date"] == expected else "FAIL", **result}
             self.demonstrations.append(evidence)
             return evidence
 

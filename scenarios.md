@@ -7,3 +7,14 @@ The follow-up layout and checkbox changes passed Chrome at desktop and mobile wi
 Python 3.12.16 with isolated PostgreSQL passed 130 tests and 54 subtests.
 Pandas 3.1.2 and Bottleneck 1.5.0 imported with warnings treated as errors on
 Python 3.12.16 and 3.13.18. The notebook validated with 17 cleared code cells.
+
+## Task 2 · Continuous sales
+
+The operator clock now receives automatically. The earlier receipt tests
+expect zero additional receipts after advancing to the due date. The Disruption
+stock transition starts from 98 reams at March 4 before adding the delivery,
+because March 1–3 sold 62 reams. The user-observed historical 180-ream receipt
+would therefore leave 278 reams at March 4 under Homework 6.
+The rollback-only Consolidation order checks expect 150 pens after receipt,
+down from 196 under Homework 5 because the intervening four days sold 46 pens.
+Python 3.12.16 passed 131 tests and 54 subtests with isolated PostgreSQL. The opt-in Chrome test was reserved for the final integrated run. The notebook validated with 17 cleared cells.

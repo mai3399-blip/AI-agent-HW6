@@ -30,12 +30,12 @@ begin
     raise exception 'On order before receipt';
   end if;
   execute 'reset role';
-  perform inventory.advance_clock(r,4);
+  a := inventory.advance_simulation(r,date '2026-03-01',4);
+  if (a->>'deliveries_received')::integer <> 1 then raise exception 'Due receipt during advance'; end if;
   execute 'set local role service_role';
-  if public.inventory_receive_due(r) <> 1 then raise exception 'Due receipt'; end if;
   if public.inventory_receive_due(r) <> 0 then raise exception 'Receipt replay'; end if;
   if (select (x->>'on_order')::int from jsonb_array_elements(public.inventory_snapshot()->'products') x where x->>'sku'='PEN-BLU') <> 0
-    or (select on_hand from inventory.stock where sku='PEN-BLU') <> 196 then raise exception 'Stock after receipt'; end if;
+    or (select on_hand from inventory.stock where sku='PEN-BLU') <> 150 then raise exception 'Stock after sales and receipt'; end if;
   execute 'reset role';
 
   r := inventory.reset_demo('budget');

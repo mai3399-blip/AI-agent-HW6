@@ -143,7 +143,7 @@ def test_rpc_guards_idempotency_and_rollback(database):
             conn.execute("reset role")
             conn.execute("select inventory.advance_clock(%s,21)", (run_id,))
             conn.execute("set local role service_role")
-            assert conn.execute(receive, (run_id,)).fetchone()[0] == 1
+            assert conn.execute("select status from inventory.purchase_orders where id=%s", (saved["id"],)).fetchone()[0] == "received"
             assert conn.execute(receive, (run_id,)).fetchone()[0] == 0
         assert conn.execute("select run_id from inventory.demo_state").fetchone()[0] == baseline
         assert conn.execute("select count(*) from inventory.purchase_orders").fetchone()[0] == 0
@@ -293,7 +293,8 @@ def test_inventory_ui_workflow_with_postgres(database):
                                  capture=capture)
             try:
                 assert streaming.wait(20)
-                for action, argument in (("send", ("Duplicate", True)), ("advance", 3), ("reset", ("budget", True))):
+                for action, argument in (("send", ("Duplicate", True)), ("advance", (3, "2026-03-01")),
+                                         ("reset", ("budget", True))):
                     blocked = manager.perform(action, browser, argument, initial_run)
                     assert "already running" in blocked["notice"]
             finally:
@@ -311,9 +312,10 @@ def test_inventory_ui_workflow_with_postgres(database):
         active = manager.perform("restore", renewed["browser"], browser["active"])
         assert active["chat"] == answer["chat"]
         assert manager.perform("recover", None, browser["active"])["chat"] == answer["chat"]
-        assert manager.perform("advance", active["browser"], 1.5, initial_run)["state"]["clock"] == first["state"]["clock"]
+        assert manager.perform("advance", active["browser"], (1.5, "2026-03-01"),
+                               initial_run)["state"]["clock"] == first["state"]["clock"]
         assert manager.perform("restore", active["browser"], "invalid")["notice"].startswith("This conversation")
-        advanced = manager.perform("advance", active["browser"], 10, initial_run)
+        advanced = manager.perform("advance", active["browser"], (10, "2026-03-01"), initial_run)
         assert advanced["orders"][0]["status"] == "received" and advanced["chat"] == answer["chat"]
         assert "Deliveries received: 1" in advanced["notice"]
         captured = []
@@ -483,6 +485,68 @@ def test_inventory_ui_in_browser(database, monkeypatch):
         browser.close()
 
 
+def test_continuous_sales_weekly_demand_and_clock_retries(database):
+    with connect(database, autocommit=True) as conn:
+        run = reset(conn, "budget")
+
+        def move(days, expected):
+            return conn.execute("select inventory.advance_simulation(%s,%s,%s)", (run, expected, days)).fetchone()[0]
+
+        def sales(start, end):
+            return conn.execute("""
+                select units, unmet_units from inventory.sales_history
+                where sku='paper' and day >= %s and day < %s order by day
+            """, (start, end)).fetchall()
+
+        def paper_stock():
+            return conn.execute("select on_hand from inventory.stock where sku='paper'").fetchone()[0]
+
+        assert move(7, "2026-03-01")["to_date"] == "2026-03-08"
+        week = sales("2026-03-01", "2026-03-08")
+        assert week == [(20, 0), (22, 0), (20, 0), (20, 0), (22, 0), (24, 0), (12, 0)]
+        assert sum(units for units, _ in week) == 140 and paper_stock() == 20
+        assert conn.execute("select count(*) from inventory.sales_history where day >= '2026-03-01'").fetchone()[0] == 84
+        with pytest.raises(psycopg.errors.RaiseException, match="Stale clock"):
+            move(7, "2026-03-01")
+        assert sales("2026-03-01", "2026-03-08") == week
+        move(2, "2026-03-08")
+        assert sales("2026-03-08", "2026-03-10") == [(20, 0), (0, 22)]
+        assert paper_stock() == 0
+        service = AgentInventoryService(FixtureRPC(conn))
+        estimate = service.estimate_demand("paper")
+        assert estimate["window_end_exclusive"] == "2026-03-10" and estimate["days"] == 90
+        assert estimate["units_in_window"] == 81 * 20 + 160
+        move(8, "2026-03-10")
+        assert sales("2026-03-16", "2026-03-18") == [(0, 22), (0, 20)]
+
+        run = reset(conn, "disruption")
+        conn.execute("update inventory.stock set on_hand=0 where sku='paper'")
+        order = draft(conn, run, "disruption:west", "west", [line("paper", 100)])
+        service.send_purchase_order(run, order["id"])
+        assert move(3, "2026-03-01")["deliveries_received"] == 1
+        assert paper_stock() == 100 and sales("2026-03-04", "2026-03-05") == []
+        assert service._rpc("inventory_receive_due", p_run=str(run)) == 0
+        assert move(1, "2026-03-04")["units_sold"] == 20 and paper_stock() == 80
+
+
+def test_simultaneous_clock_operations_sell_each_day_once(database):
+    with connect(database, autocommit=True) as conn:
+        run = reset(conn, "disruption")
+
+        def attempt():
+            with connect(database, autocommit=True) as worker:
+                try:
+                    worker.execute("select inventory.advance_simulation(%s,%s,1)", (run, "2026-03-01"))
+                    return "advanced"
+                except psycopg.errors.RaiseException as error:
+                    return error.diag.message_primary
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            assert sorted(pool.map(lambda _: attempt(), range(2))) == ["Stale clock", "advanced"]
+        assert conn.execute("select clock::text from inventory.demo_state").fetchone()[0] == "2026-03-02"
+        assert conn.execute("select count(*) from inventory.sales_history where day >= '2026-03-01'").fetchone()[0] == 1
+
+
 def test_stage4_disruption_and_stock_transitions(database):
     with connect(database, autocommit=True) as conn, conn.transaction(force_rollback=True):
         run_id = reset(conn, "disruption")
@@ -508,12 +572,12 @@ def test_stage4_disruption_and_stock_transitions(database):
         conn.execute("reset role")
         conn.execute("select inventory.advance_clock(%s,3)", (run_id,))
         conn.execute("set local role service_role")
-        assert service._rpc("inventory_receive_due", p_run=str(run_id)) == 1
+        assert service._rpc("inventory_receive_due", p_run=str(run_id)) == 0
         assert service._rpc("inventory_receive_due", p_run=str(run_id)) == 0
         received = service.list_inventory()["products"][0]
         quantity = lines[0].units
         assert [(s["on_hand"], s["on_order"], s["reserved_units"]) for s in (before, drafted, sent, received)] == [
-            (160, 0, 0), (160, 0, quantity), (160, quantity, quantity), (160 + quantity, 0, quantity),
+            (160, 0, 0), (160, 0, quantity), (160, quantity, quantity), (98 + quantity, 0, quantity),
         ]
         print("Disruption fixture:", {"quantity": quantity, "arrives": sent_order["due_on"],
                                      "on_hand_after_receipt": received["on_hand"], "lead_times": outcomes["lead_times"]})

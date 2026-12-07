@@ -119,6 +119,21 @@ simulation actions.
 See the [Task 1 acceptance matrix](docs/task-1-acceptance.md) for test commands,
 evidence, and the live Colab checks.
 
+## Task 2 · Sales during clock advancement
+
+The simulation clock represents today before sales. An advance sells each
+elapsed day, receives deliveries before that day's sales, and receives any
+orders due on the destination date. Its sales remain pending. The Sales history
+view shows units actually sold and unmet demand. Advance by up to 366 days in
+one action. If the outcome is uncertain, refresh and inspect the current date.
+
+Paper follows the instructor's Sunday-to-Saturday factors of 100%, 110%, 100%,
+100%, 110%, 120%, and 60%. Inherited historical paper sales remain flat at 20.
+Other SKUs follow the inherited weekday adjustments, including the separate
+chair pattern. Stockouts lower the rolling estimate because it uses actual
+sales, while unmet demand records the missing volume. The fixed March 15
+deadline is a purchasing horizon. Sales and receipts continue beyond it.
+
 ## Homework 5 reference
 
 The material below documents Homework 5, including its live scenario results. Add
