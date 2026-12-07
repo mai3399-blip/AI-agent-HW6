@@ -103,6 +103,11 @@ def presentation_event(event, secrets=()):
     return redact_evidence(event, secrets)
 
 
+def count_supplier_events(service, activity):
+    return sum(activity["from_date"] < row["day"] <= activity["to_date"]
+               and row["kind"] != "scenario_notice" for row in service.get_supplier_messages())
+
+
 class ScenarioRunner:
     def __init__(self, graph, service, connection, secrets=()):
         self.graph, self.service, self.connection = graph, service, connection
@@ -141,17 +146,17 @@ class ScenarioRunner:
             finally:
                 self.busy.release()
 
-    def _reset(self, key):
+    def _reset(self, key, seed=0):
         self.thread_id = None
-        self.thread_id = reset_for_notebook(self.connection, key)
+        self.thread_id = reset_for_notebook(self.connection, key, seed)
         return self.thread_id
 
-    def reset(self, key, *, confirmed=False):
+    def reset(self, key, *, confirmed=False, seed=0):
         if not confirmed:
             raise ValueError("Confirm replacement of the active simulation first.")
         with self.operation(write=True):
             previous = self.service.list_inventory()["state"]["run_id"]
-            thread = self._reset(key)
+            thread = self._reset(key, seed)
             self.demonstrations.append({"operation": "Fresh scenario", "before": previous, "after": thread,
                                         "status": "PASS" if str(_thread_parts(thread)[1]) != previous else "FAIL"})
             return thread
@@ -264,6 +269,7 @@ class ScenarioRunner:
 
             before = self._snapshot(self.thread_id)["date"]
             result = advance_for_notebook(self.connection, self.thread_id, days, before)
+            result["new_supplier_messages"] = count_supplier_events(self.service, result)
             expected = (date.fromisoformat(before) + timedelta(days=days)).isoformat()
             evidence = {"operation": "Advance the simulated clock", "initial_date": before,
                         "days": days, "expected_date": expected, "observed_date": result["to_date"],

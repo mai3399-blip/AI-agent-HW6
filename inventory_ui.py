@@ -18,7 +18,7 @@ from inventory_agent import (
 )
 from inventory_service import decimal, money, secret
 from notebook_runner import (
-    SCENARIO_LABELS, ScenarioRunner, _table, presentation_event, redact_evidence, trace_html,
+    SCENARIO_LABELS, ScenarioRunner, _table, count_supplier_events, presentation_event, redact_evidence, trace_html,
 )
 
 
@@ -220,12 +220,15 @@ class InventoryManager:
                             self._new(browser, state)
                             notice = "New conversation ready."
                         elif action == "reset":
-                            scenario, confirmed = argument
+                            scenario, confirmed, seed = argument
                             if confirmed is not True or scenario not in SCENARIOS:
                                 raise InventoryInputError("Select a scenario and confirm replacement first.")
+                            if (type(seed) not in {int, float} or not math.isfinite(seed)
+                                    or not -2147483648 <= seed <= 2147483647 or int(seed) != seed):
+                                raise InventoryInputError("Enter a whole-number seed between −2,147,483,648 and 2,147,483,647.")
                             if expected_run != state["run_id"]:
                                 raise InventoryInputError("The run changed. Review the refreshed state before resetting.")
-                            thread = reset_for_notebook(self.runner.connection, scenario)
+                            thread = reset_for_notebook(self.runner.connection, scenario, int(seed))
                             self._new(browser, thread=thread)
                             notice = f"{UI_SCENARIOS[scenario]} reset. A new conversation is ready."
                         elif action == "advance":
@@ -246,7 +249,8 @@ class InventoryManager:
                                               for order in deliveries)
                             notice = (f"Clock advanced to {activity['to_date']} ({activity['elapsed_days']} days). "
                                       f"Units sold: {activity['units_sold']}. Unmet demand: {activity['unmet_units']}. "
-                                      f"Deliveries received: {activity['deliveries_received']}.")
+                                      f"Deliveries received: {activity['deliveries_received']}. "
+                                      f"New supplier messages: {count_supplier_events(self.service, activity)}.")
                             if names:
                                 notice += f" {names}."
                         elif action == "send":
@@ -303,10 +307,11 @@ def create_inventory_ui(manager):
         summary = "<div class='inventory-metrics'>" + "".join(
             f"<div>{label}<strong>{escape(str(value))}</strong></div>" for label, value in metrics)
         summary += (f"</div><p class='inventory-meta'>Active scenario <b>{UI_SCENARIOS[state['scenario']]}</b>"
-                    f" &nbsp;·&nbsp; Deadline <b>{escape(state['deadline'])}</b></p>")
+                    f" &nbsp;·&nbsp; Deadline <b>{escape(state['deadline'])}</b>"
+                    f" &nbsp;·&nbsp; Seed <b>{state['supplier_seed']}</b></p>")
         products = [(p["name"], p["sku"], p["on_hand"], p["on_order"], p["safety_stock"], p["unit"])
                     for p in view["products"]]
-        suppliers = [(m["supplier"], m["body"]) for m in view["messages"]]
+        suppliers = [(m["day"], m["supplier"], m["body"]) for m in reversed(view["messages"])]
         browser = view["browser"]
         sales_rows = [(row["day"], row["sku"], row["units"], row["unmet_units"])
                       for row in sorted(view["sales"], key=lambda item: item["day"], reverse=True)]
@@ -314,7 +319,7 @@ def create_inventory_ui(manager):
                 summary, table(("Supplier", "Order lines", "Total (USD)", "Expected date", "Status"),
                                inventory_order_rows(view["orders"]), "No purchase orders in this run."),
                 table(("Product", "SKU", "On hand", "On order", "Safety stock", "Unit"), products, "No active inventory."),
-                table(("Supplier", "Message"), suppliers, "No supplier messages in this run."),
+                table(("Date", "Supplier", "Message"), suppliers, "No supplier messages in this run."),
                 status_text(view["notice"]), trace_html(view["trace"]), view["chat"],
                 gr.update(value="", interactive=view["current"]) if clear
                 else gr.update(interactive=view["current"]),
@@ -364,6 +369,7 @@ def create_inventory_ui(manager):
                 gr.Markdown("## Simulation controls")
                 name = gr.Dropdown([(label, key) for key, label in UI_SCENARIOS.items()],
                                    value="disruption", label="Scenario to load", elem_id="scenario-selection")
+                seed = gr.Number(value=0, label="Seed for next reset", elem_id="supplier-seed")
                 confirm = gr.Checkbox(label="Replace the active simulation, including its orders and decisions",
                                       elem_id="reset-confirmation")
                 reset = gr.Button("Reset scenario", elem_id="reset-scenario")
@@ -423,9 +429,9 @@ def create_inventory_ui(manager):
                         api_visibility="private", show_progress="hidden")
         import_code.click(lambda data, value: update_view("recover", data, value),
                           [browser, code], **options)
-        reset.click(lambda data, scenario, confirmed, position: update_view(
-            "reset", data, (scenario, confirmed), position[0] if position else None),
-            [browser, name, confirm, displayed_run], **options)
+        reset.click(lambda data, scenario, confirmed, next_seed, position: update_view(
+            "reset", data, (scenario, confirmed, next_seed), position[0] if position else None),
+            [browser, name, confirm, seed, displayed_run], **options)
         advance.click(lambda data, amount, position: update_view(
             "advance", data, (amount, position[1] if position else None), position[0] if position else None),
                       [browser, days, displayed_run], **options)

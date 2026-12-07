@@ -134,6 +134,23 @@ chair pattern. Stockouts lower the rolling estimate because it uses actual
 sales, while unmet demand records the missing volume. The fixed March 15
 deadline is a purchasing horizon. Sales and receipts continue beyond it.
 
+## Task 3 · Seeded supplier messages
+
+Set **Seed for next reset** in Gradio or the notebook's reset controls. The
+default is 0. The dashboard shows the active seed. Each newly reached date
+has a 25% simulated chance of one report from a supplier serving an active SKU.
+A fixed hash of seed, scenario and simulated day makes the sequence independent
+of run UUID, clock step size, and application restarts. Reports are dated in
+`(old date, new date]`; reset replaces old reports with the scenario notice.
+
+A reported delay is untrusted evidence. The agent can cite the report and use
+its date, supplier and lead time as an analytical override. It cannot edit
+supplier terms or the promised date of an existing order. A false report can
+lead to a more expensive substitution, excess buffer stock, or missed deliveries.
+A buyer or supplier contact would verify it in production. Predictable seeds
+make classroom comparisons reproducible. Production would use authenticated
+events from suppliers and audited reconciliation.
+
 ## Homework 5 reference
 
 The material below documents Homework 5, including its live scenario results. Add

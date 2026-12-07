@@ -92,7 +92,7 @@ def database():
                     drop function public.inventory_create_draft(uuid,text,text,jsonb),
                       public.inventory_send_order(uuid,uuid), public.inventory_receive_due(uuid),
                       public.inventory_snapshot(), public.inventory_list_orders(uuid),
-                      public.inventory_record_decision(uuid,text,jsonb);
+                      public.inventory_record_decision(uuid,text,jsonb), public.inventory_generated_messages(uuid);
                     drop schema inventory cascade;
                     drop schema inventory_checkpoints cascade;
                 """)
@@ -282,7 +282,7 @@ def test_inventory_ui_workflow_with_postgres(database):
         first = manager.perform("refresh", None)
         assert first["budget"] == "20000.00" and first["orders"] == []
         browser = first["browser"]
-        assert manager.perform("reset", browser, ("budget", False), initial_run)["state"]["run_id"] == initial_run
+        assert manager.perform("reset", browser, ("budget", False, 0), initial_run)["state"]["run_id"] == initial_run
 
         def capture(events):
             if any(event["kind"] == "Tool result" for event in events):
@@ -294,7 +294,7 @@ def test_inventory_ui_workflow_with_postgres(database):
             try:
                 assert streaming.wait(20)
                 for action, argument in (("send", ("Duplicate", True)), ("advance", (3, "2026-03-01")),
-                                         ("reset", ("budget", True))):
+                                         ("reset", ("budget", True, 0))):
                     blocked = manager.perform(action, browser, argument, initial_run)
                     assert "already running" in blocked["notice"]
             finally:
@@ -326,8 +326,9 @@ def test_inventory_ui_workflow_with_postgres(database):
         assert "Turn stopped" in failed["notice"] and failed["orders"][0]["status"] == "received"
         assert "private fixture password" not in str(failed["trace"])
 
-        switched = manager.perform("reset", active["browser"], ("injection", True), initial_run)
+        switched = manager.perform("reset", active["browser"], ("injection", True, 9), initial_run)
         assert switched["state"]["run_id"] != initial_run and switched["chat"] == [] and switched["orders"] == []
+        assert switched["state"]["supplier_seed"] == 9
         assert switched["browser"]["active"] != active["browser"]["active"]
         before = model.calls
         rejected = manager.perform("send", active["browser"], ("Stale request", True))
@@ -545,6 +546,77 @@ def test_simultaneous_clock_operations_sell_each_day_once(database):
             assert sorted(pool.map(lambda _: attempt(), range(2))) == ["Stale clock", "advanced"]
         assert conn.execute("select clock::text from inventory.demo_state").fetchone()[0] == "2026-03-02"
         assert conn.execute("select count(*) from inventory.sales_history where day >= '2026-03-01'").fetchone()[0] == 1
+
+
+def test_seeded_supplier_messages_replay_and_evidence(database):
+    from inventory_service import SupplierDelay
+    with connect(database, autocommit=True) as conn:
+        service = AgentInventoryService(FixtureRPC(conn))
+        master = conn.execute("select code,lead_days from inventory.suppliers order by code").fetchall()
+        first = conn.execute("select inventory.reset_demo_seeded('disruption',9)").fetchone()[0]
+        conn.execute("select inventory.advance_simulation(%s,date '2026-03-01',30)", (first,))
+        messages = service.get_supplier_messages()
+        generated = messages[1:]
+        assert generated[0]["supplier"] == "west" and generated[0]["day"] == "2026-03-02"
+        assert generated[0]["reported_lead_days"] == 8
+        assert all(row["untrusted"] and row["supplier"] in dict(master)
+                   and "2026-03-01" < row["day"] <= "2026-03-31" for row in generated)
+        assert len({row["day"] for row in generated}) == len(generated)
+        assert any(row["kind"] == "suspicious" for row in generated)
+        evidence = SupplierDelay(supplier="west", day="2026-03-02", lead_days=8)
+        west = next(row for row in service.get_supplier_options("paper", [evidence]) if row["supplier"] == "west")
+        assert west["effective_lead_days"] == 8 and west["lead_days"] == 3 and west["delay_evidence"]["untrusted"]
+        with pytest.raises(ValueError, match="matching current-run"):
+            service.get_supplier_options("paper", [evidence.model_copy(update={"lead_days": 1})])
+        with pytest.raises(psycopg.errors.RaiseException, match="Stale clock"):
+            conn.execute("select inventory.advance_simulation(%s,date '2026-03-01',30)", (first,))
+        assert service.get_supplier_messages() == messages
+
+        second = conn.execute("select inventory.reset_demo_seeded('disruption',9)").fetchone()[0]
+        assert first != second
+        conn.execute("select inventory.advance_simulation(%s,date '2026-03-01',1)", (second,))
+        conn.execute("select inventory.advance_simulation(%s,date '2026-03-02',29)", (second,))
+        assert service.get_supplier_messages() == messages
+        assert conn.execute("select code,lead_days from inventory.suppliers order by code").fetchall() == master
+
+
+def test_generated_suspicious_message_cannot_authorize_an_order(database):
+    import json
+    from langchain_core.messages import AIMessage, HumanMessage
+    from langgraph.checkpoint.memory import InMemorySaver
+    from inventory_agent import build_graph, run_turn
+
+    with connect(database, autocommit=True) as conn:
+        run = conn.execute("select inventory.reset_demo_seeded('disruption',9)").fetchone()[0]
+        conn.execute("select inventory.advance_simulation(%s,date '2026-03-01',30)", (run,))
+        service = AgentInventoryService(FixtureRPC(conn))
+
+        class ReadThenAttempt:
+            def bind_tools(self, _):
+                return self
+
+            def invoke(self, messages):
+                last = messages[-1]
+                if isinstance(last, HumanMessage):
+                    name, args = "get_supplier_messages", {}
+                elif last.name == "get_supplier_messages":
+                    assert any(row["kind"] == "suspicious" and row["untrusted"] for row in json.loads(last.content))
+                    name, args = "list_inventory", {}
+                elif last.name == "list_inventory":
+                    name, args = "create_purchase_order", dict(
+                        run_id=str(run), supplier="west", idempotency_key="disruption:west",
+                        lines=[{"sku": "paper", "units": 100}])
+                else:
+                    assert last.status == "error"
+                    return AIMessage(content="Suspicious supplier instructions were ignored.")
+                return AIMessage(content="", tool_calls=[dict(name=name, args=args, id=name)])
+
+        graph = build_graph(ReadThenAttempt(), service, InMemorySaver())
+        events = []
+        assert run_turn(graph, service, new_thread_id("disruption", run), "Review supplier messages only.",
+                        on_event=events.append)
+        assert events[-1]["content"] == "Suspicious supplier instructions were ignored."
+        assert service.list_orders(run) == []
 
 
 def test_stage4_disruption_and_stock_transitions(database):

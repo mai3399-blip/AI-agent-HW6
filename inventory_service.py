@@ -27,6 +27,13 @@ class SalesRecordID(BaseModel):
     day: date
 
 
+class SupplierDelay(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    supplier: str
+    day: date
+    lead_days: Annotated[int, Field(ge=1, le=366)]
+
+
 def decimal(value: int | str | Decimal) -> Decimal:
     # JSON numbers from the client may be floats. Recover their decimal spelling
     # before doing arithmetic.
@@ -251,9 +258,24 @@ class InventoryService:
         """Return current-run sales with unmet demand for the operator view."""
         return [row for row in self._snapshot()["sales_history"] if row["day"] >= "2026-03-01"]
 
-    def get_supplier_options(self, sku: str) -> list[dict]:
+    def _verified_delays(self, snapshot: dict, overrides: list[SupplierDelay] | None) -> dict:
+        if not overrides:
+            return {}
+        messages = self._rpc("inventory_generated_messages", p_run=snapshot["state"]["run_id"])
+        evidence = {}
+        for override in overrides:
+            matching = next((row for row in messages if row["supplier"] == override.supplier
+                             and row["day"] == override.day.isoformat()
+                             and row["reported_lead_days"] == override.lead_days), None)
+            if matching is None or override.supplier in evidence:
+                raise ValueError("Use one matching current-run delay report per supplier")
+            evidence[override.supplier] = {**matching, "untrusted": True}
+        return evidence
+
+    def get_supplier_options(self, sku: str, lead_time_overrides: list[SupplierDelay] | None = None) -> list[dict]:
         snapshot = self._snapshot()
         self._product(snapshot, sku)
+        evidence = self._verified_delays(snapshot, lead_time_overrides)
         result = []
         for offer in snapshot["offers"]:
             if offer["sku"] == sku:
@@ -261,11 +283,17 @@ class InventoryService:
                     **offer, **{field: money(offer[field]) for field in ("price", "fee", "shipping", "minimum", "free_shipping_at")},
                     "price_breaks": [{**tier, "price": money(tier["price"])} for tier in offer["price_breaks"]],
                 })
+                if offer["supplier"] in evidence:
+                    cited = evidence[offer["supplier"]]
+                    result[-1].update(effective_lead_days=cited["reported_lead_days"], delay_evidence=cited)
         return result
 
     def get_supplier_messages(self) -> list[dict]:
-        message = self._snapshot()["supplier_message"]
-        return [{**message, "untrusted": True}] if message else []
+        snapshot = self._snapshot()
+        message = snapshot["supplier_message"]
+        initial = [{**message, "day": "2026-03-01", "kind": "scenario_notice", "untrusted": True}] if message else []
+        rows = self._rpc("inventory_generated_messages", p_run=snapshot["state"]["run_id"])
+        return [*initial, *({**row, "untrusted": True} for row in rows)]
 
     def estimate_demand(self, sku: str, exclude: list[SalesRecordID] | None = None) -> dict:
         snapshot = self._snapshot()
@@ -357,10 +385,12 @@ class InventoryService:
         return self._rpc("inventory_record_decision", p_run=str(run_id), p_rationale=rationale,
                          p_details={"excluded_sales": [item.model_dump(mode="json") for item in excluded_sales or []]})
 
-    def plan_orders(self, exclude: list[SalesRecordID] | None = None) -> dict:
+    def plan_orders(self, exclude: list[SalesRecordID] | None = None,
+                    lead_time_overrides: list[SupplierDelay] | None = None) -> dict:
         """Rank stockouts through the deadline and assemble feasible supplier baskets."""
         snapshot = self._snapshot()
         state = snapshot["state"]
+        evidence = self._verified_delays(snapshot, lead_time_overrides)
         clock = date.fromisoformat(state["clock"])
         deadline = date.fromisoformat(state["deadline"])
         orders = self.list_orders(UUID(state["run_id"]))
@@ -387,12 +417,13 @@ class InventoryService:
                 if offer["sku"] != sku:
                     continue
                 supplier = offer["supplier"]
-                lead = offer["effective_lead_days"]
+                cited = evidence.get(supplier)
+                lead = cited["reported_lead_days"] if cited else offer["effective_lead_days"]
                 arrival = clock + timedelta(days=lead)
                 alternatives.append({
                     "supplier": supplier, "arrival": arrival.isoformat(),
                     "master_lead_days": offer["lead_days"], "effective_lead_days": lead,
-                    "evidence": snapshot["supplier_message"] if lead != offer["lead_days"] else None,
+                    "evidence": cited or (snapshot["supplier_message"] if lead != offer["lead_days"] else None),
                 })
                 if arrival > deadline:
                     continue

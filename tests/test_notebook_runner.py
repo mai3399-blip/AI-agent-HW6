@@ -17,7 +17,7 @@ def runner(monkeypatch):
     connection = SimpleNamespace(closed=False, broken=False)
     connection.execute = lambda sql: SimpleNamespace(fetchone=lambda: {"locked": True})
 
-    def reset(_, key):
+    def reset(_, key, seed=0):
         run = str(uuid4())
         current.update(scenario=key, run_id=run, clock="2026-03-01", deadline="2026-03-15", budget="20000.00")
         events.append(("reset", key))

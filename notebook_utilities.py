@@ -23,11 +23,11 @@ def _operator_connection():
         raise RuntimeError("Configure an operator connection to the selected Homework 5 project") from None
 
 
-def reset_scenario(scenario: str) -> UUID:
+def reset_scenario(scenario: str, seed: int = 0) -> UUID:
     """Restore a scenario and return the new run UUID."""
     with _operator_connection() as conn:
         try:
-            return conn.execute("select inventory.reset_demo(%s)", (scenario,)).fetchone()[0]
+            return conn.execute("select inventory.reset_demo_seeded(%s,%s)", (scenario, seed)).fetchone()[0]
         except psycopg.Error:
             raise RuntimeError("Scenario reset failed") from None
 

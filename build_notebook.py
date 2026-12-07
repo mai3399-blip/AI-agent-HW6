@@ -155,13 +155,14 @@ def build():
         if globals().get("runner") is not None:
             import ipywidgets as widgets
             reset_choice = widgets.Dropdown(options=list(SCENARIOS), description="Scenario")
+            reset_seed = widgets.BoundedIntText(value=0, min=-2147483648, max=2147483647, description="Seed")
             confirm_reset = widgets.Checkbox(description="Replace active simulation", indent=False)
             def reset_selected():
                 confirmed = confirm_reset.value
                 confirm_reset.value = False
-                thread = runner.reset(reset_choice.value, confirmed=confirmed)
+                thread = runner.reset(reset_choice.value, confirmed=confirmed, seed=reset_seed.value)
                 return "<p>Save this thread ID:</p>" + _report_value(thread)
-            operator_panel([("Reset scenario", reset_selected)], reset_choice, confirm_reset)
+            operator_panel([("Reset scenario", reset_selected)], reset_choice, reset_seed, confirm_reset)
     """, "reset")
 
     markdown("""

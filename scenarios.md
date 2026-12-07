@@ -18,3 +18,10 @@ would therefore leave 278 reams at March 4 under Homework 6.
 The rollback-only Consolidation order checks expect 150 pens after receipt,
 down from 196 under Homework 5 because the intervening four days sold 46 pens.
 Python 3.12.16 passed 131 tests and 54 subtests with isolated PostgreSQL. The opt-in Chrome test was reserved for the final integrated run. The notebook validated with 17 cleared cells.
+## Task 3 · Seeded supplier messages
+
+Disruption seed 9 produces a generated West delay on March 2. The report
+quotes eight days versus West's three-day master lead. The PostgreSQL check
+replays the message sequence using two clock step sizes and checks that a
+scripted unauthorized order after reading a suspicious report is blocked.
+Python 3.12.16 passed 133 tests and 54 subtests against isolated PostgreSQL. The opt-in Chrome test was skipped for this task. The notebook validated with 17 cleared cells.

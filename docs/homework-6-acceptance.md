@@ -8,3 +8,6 @@
 | 2 | Deliveries available for their due day's sales | PostgreSQL test receives on March 4, observes no March 4 sales yet, and then sells from the delivery when March 4 elapses. |
 | 2 | Same weekly pattern beyond March 15 and 90-day demand through March 9 | Test checks March 16–17 demand and March 10's inherited-plus-new 1,780 units. |
 | 2 | Safe repeated receipt and clock retries | Tests cover receipt replay, a stale expected date, and two concurrent advances from one date. |
+| 3 | Clock movement adds dated messages from real suppliers, and identical seeds replay | The PostgreSQL test compares seed 9 across a single advance and a split advance, validates dates and suppliers, and rejects a stale retry. |
+| 3 | A reported delay goes to supplier options as an evidence-based override | The seed 9 West report maps to eight analytical days. The test checks the three-day master lead and rejects a mismatched override. |
+| 3 | Supplier master data remains intact and malicious instructions are reported and ignored | The tests compare master data and exercise a scripted graph whose unauthorized order attempt is rejected under analysis mode. |
