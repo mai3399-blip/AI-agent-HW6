@@ -8,6 +8,23 @@
 
 ## Deployment plan
 
+### Hosted preflight · December 7, 2026
+
+The connector confirmed the healthy existing `inventory-agent-hw5` project
+and exactly the two recorded Homework 5 migration versions. The read-only
+baseline contained a Disruption run on March 7, one received order, 2,160 sales
+rows, two decisions, and 122 checkpoint rows, 122 blobs, and 212 writes.
+Activity samples found no active client sessions or inventory runner lock.
+These samples do not guarantee that a closed or idle client will stay quiet
+through deployment. Keep operator sessions closed and recheck immediately
+before applying migration 03.
+
+Deployment is approved but has not started. The backup dashboard requires
+authentication and the connector has no backup-listing capability. The restore
+point or a verified private logical backup must be confirmed before changes.
+The security advisor's baseline consisted of informational RLS-enabled-without-
+policy findings on 15 private tables. Post-deployment comparisons are pending.
+
 1. Confirm the existing Homework 5 project and obtain explicit approval for
    applying 03, 04, and 05. Stop Homework 5, Homework 6, and any other operator
    sessions. Use a provider snapshot or authorized database backup and verify

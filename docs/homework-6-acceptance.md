@@ -21,6 +21,12 @@
 The approved deployment and final live Colab run remain pending. Local verification
 uses the same graph and migrated PostgreSQL schema with scripted model outputs.
 
+Hosted preflight confirmed the target and the two Homework 5 migration versions.
+It captured baseline state and checkpoint counts and found no active client
+sessions or runner lock at the time of sampling. Migrations 03–05 and their
+read-only post-deployment verification are pending confirmation of a usable
+recovery point. See the [deployment record](../migrations/README.md).
+
 ## Final local verification
 
 | Environment | Result |
