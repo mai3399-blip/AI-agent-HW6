@@ -149,6 +149,7 @@ def test_structured_tools_and_rpc_inputs():
     assert {"receive_due", "reset_scenario", "advance_clock"}.isdisjoint(tools)
     for tool in tools.values():
         assert {"sql", "key", "budget", "cap", "client_key"}.isdisjoint(tool.args)
+        assert tool.args_schema.model_json_schema()["type"] == "object"
     output = tools["create_purchase_order"].invoke({
         "run_id": str(RUN), "idempotency_key": "draft-1", "supplier": "north",
         "lines": [{"sku": "paper", "units": 100}],
@@ -168,7 +169,7 @@ def test_model_registry_matches_assignment_and_keeps_order_lookup():
         "list_inventory", "get_sales_history", "get_supplier_options",
         "get_supplier_messages", "estimate_demand", "calculate_eoq", "reorder_point",
         "predict_stockout", "order_total_cost", "plan_orders", "create_purchase_order",
-        "send_purchase_order", "log_decision",
+        "send_purchase_order", "cancel_purchase_order", "log_decision",
     ]
     assert service.list_orders(RUN) == []
     assert stub.calls == [("inventory_list_orders", {"p_run": str(RUN)})]

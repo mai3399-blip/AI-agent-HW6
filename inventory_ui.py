@@ -35,6 +35,7 @@ TOOL_LABELS = {
     "plan_orders": "Calculate replenishment plan",
     "create_purchase_order": "Create simulated order",
     "send_purchase_order": "Send simulated order",
+    "cancel_purchase_order": "Cancel simulated order",
     "log_decision": "Record decision",
 }
 UI_SCENARIOS = {key: "Injection" if key == "injection" else value[0] for key, value in SCENARIO_LABELS.items()}
@@ -97,9 +98,14 @@ def checkpoint_events(messages):
 
 
 def inventory_order_rows(orders):
-    return [(order["supplier"], "\n".join(f"{line['sku']} × {line['units']}" for line in order["lines"]),
-             f"${order['total']}", order.get("due_on") or "—", order["status"].title())
-            for order in orders]
+    rows = []
+    for order in orders:
+        cancellation = order.get("cancellation_reason") or ""
+        if evidence := order.get("cancellation_evidence"):
+            cancellation += f"\n{evidence['day']} · {evidence['supplier']} delay report"
+        rows.append((order["supplier"], "\n".join(f"{line['sku']} × {line['units']}" for line in order["lines"]),
+                     f"${order['total']}", order.get("due_on") or "—", order["status"].title(), cancellation or "—"))
+    return rows
 
 
 def inventory_progress(events):
@@ -188,7 +194,7 @@ class InventoryManager:
             choices.append((f"{UI_SCENARIOS[scenario]} · Conversation {number}{past}", token))
         messages = self.service.get_supplier_messages()
         return dict(browser=browser, choices=list(reversed(choices)), chat=chat, trace=history,
-                    state=state, orders=data["orders"], products=data["products"],
+                    state=state, orders=redact_evidence(data["orders"], self.runner.secrets), products=data["products"],
                     sales=self.service.list_simulated_sales(),
                     messages=redact_evidence(messages, self.runner.secrets), notice=notice.strip(),
                     budget=money(decimal(state["budget"]) - decimal(data["reserved_budget"])), current=current)
@@ -254,7 +260,7 @@ class InventoryManager:
                             if names:
                                 notice += f" {names}."
                         elif action == "send":
-                            request, replenish = argument
+                            request, replenish, cancel = argument
                             if not isinstance(request, str) or not request.strip():
                                 raise InventoryInputError("Enter a message before sending.")
                             thread = self._check(browser["active"])
@@ -270,7 +276,8 @@ class InventoryManager:
                                     capture(list(live))
 
                             completed = run_turn(self.runner.graph, self.service, thread, request,
-                                                 allow_replenishment=replenish is True, on_event=on_event)
+                                                 allow_replenishment=replenish is True,
+                                                 allow_cancellation=cancel is True, on_event=on_event)
                             notice = ("Response complete." if completed else
                                       "Turn stopped. Review the trace and current orders before retrying.")
                 except InventoryInputError as error:
@@ -316,7 +323,7 @@ def create_inventory_ui(manager):
         sales_rows = [(row["day"], row["sku"], row["units"], row["unmet_units"])
                       for row in sorted(view["sales"], key=lambda item: item["day"], reverse=True)]
         return (browser, (state["run_id"], state["clock"]), gr.update(choices=view["choices"], value=browser["active"]),
-                summary, table(("Supplier", "Order lines", "Total (USD)", "Expected date", "Status"),
+                summary, table(("Supplier", "Order lines", "Total (USD)", "Expected date", "Status", "Cancellation reason"),
                                inventory_order_rows(view["orders"]), "No purchase orders in this run."),
                 table(("Product", "SKU", "On hand", "On order", "Safety stock", "Unit"), products, "No active inventory."),
                 table(("Date", "Supplier", "Message"), suppliers, "No supplier messages in this run."),
@@ -327,19 +334,21 @@ def create_inventory_ui(manager):
                 False if reset else gr.skip(),
                 table(("Date", "Product SKU", "Units sold", "Unmet demand"), sales_rows, "No elapsed sales days yet."))
 
-    def send_message(data, message, replenish):
+    def send_message(data, message, replenish, cancel):
         queue = Queue()
 
         def work():
             try:
-                result = manager.perform("send", data, (message, replenish), capture=lambda events: queue.put((False, events)))
+                result = manager.perform("send", data, (message, replenish, cancel),
+                                         capture=lambda events: queue.put((False, events)))
             except Exception:
                 result = {"notice": "Turn outcome is unconfirmed. Refresh and inspect orders before retrying."}
             queue.put((True, result))
 
         Thread(target=work, daemon=True).start()
         yield (gr.skip(),) * 7 + (status_text("Processing request…"), gr.skip(), gr.skip(),
-                                  gr.update(interactive=False), gr.update(interactive=False), gr.skip(), gr.skip(), "")
+                                  gr.update(interactive=False), gr.update(interactive=False), gr.skip(), gr.skip(), "",
+                                  gr.update(interactive=False))
         while True:
             done, payload = queue.get()
             if done:
@@ -347,10 +356,10 @@ def create_inventory_ui(manager):
                 final = list(render(payload, clear=started))
                 if "state" not in payload:
                     final[10:12] = [gr.update(interactive=True), gr.update(interactive=True)]
-                yield (*final, gr.skip())
+                yield (*final, gr.skip(), gr.update(value=False, interactive=True))
                 return
             yield (gr.skip(),) * 8 + (trace_html(payload), gr.skip(), gr.skip(), gr.skip(), gr.skip(), gr.skip(),
-                                      inventory_progress(payload))
+                                      inventory_progress(payload), gr.skip())
 
     def update_view(action, data, argument=None, expected_run=None):
         view = manager.perform(action, data, argument, expected_run)
@@ -398,6 +407,8 @@ def create_inventory_ui(manager):
                     send = gr.Button("Send", variant="primary", elem_id="send-message", interactive=False)
                 replenish = gr.Checkbox(label="Enable simulated replenishment for this request",
                                        info="Leave off for analysis-only requests.")
+                cancel = gr.Checkbox(label="Allow cancellation for this request",
+                                     info="Enable only when your message authorizes a simulated cancellation.")
                 progress = gr.Markdown(elem_id="inventory-progress")
                 with gr.Accordion("Execution trace", open=False, elem_id="execution-trace"):
                     trace = gr.HTML()
@@ -435,7 +446,7 @@ def create_inventory_ui(manager):
         advance.click(lambda data, amount, position: update_view(
             "advance", data, (amount, position[1] if position else None), position[0] if position else None),
                       [browser, days, displayed_run], **options)
-        gr.on([send.click, message.submit], send_message, [browser, message, replenish], outputs,
+        gr.on([send.click, message.submit], send_message, [browser, message, replenish, cancel], [*outputs, cancel],
               api_visibility="private", concurrency_limit=None, trigger_mode="once", show_progress="hidden")
     return app.queue(max_size=12)
 

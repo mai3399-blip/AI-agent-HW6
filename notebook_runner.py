@@ -256,11 +256,11 @@ class ScenarioRunner:
                                      else message.content,
                                      "calls": getattr(message, "tool_calls", [])} for message in messages], self.secrets)
 
-    def follow_up(self, request, replenish=False):
+    def follow_up(self, request, replenish=False, *, cancel=False):
         with self.operation(write=True):
             events = []
             completed = run_turn(self.graph, self.service, self.thread_id, request, allow_replenishment=replenish,
-                                 on_event=lambda event: events.append(presentation_event(event, self.secrets)))
+                                 allow_cancellation=cancel, on_event=lambda event: events.append(presentation_event(event, self.secrets)))
             return {"trace": events, "status": "PASS" if completed else "FAIL"}
 
     def advance(self, days):

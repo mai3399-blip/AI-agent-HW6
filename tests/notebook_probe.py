@@ -80,7 +80,7 @@ class ScriptedModel:
         self.seen = []
 
     def bind_tools(self, tools):
-        assert len(tools) == 13
+        assert len(tools) == 14
         assert {"list_orders", "reset_scenario", "receive_due", "advance_clock", "check_tool_call"}.isdisjoint(
             {tool.name for tool in tools})
         return self

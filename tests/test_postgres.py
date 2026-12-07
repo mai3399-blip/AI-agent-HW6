@@ -7,6 +7,7 @@ from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
 from types import SimpleNamespace
+from uuid import UUID
 
 import psycopg
 from psycopg import sql
@@ -92,7 +93,8 @@ def database():
                     drop function public.inventory_create_draft(uuid,text,text,jsonb),
                       public.inventory_send_order(uuid,uuid), public.inventory_receive_due(uuid),
                       public.inventory_snapshot(), public.inventory_list_orders(uuid),
-                      public.inventory_record_decision(uuid,text,jsonb), public.inventory_generated_messages(uuid);
+                      public.inventory_record_decision(uuid,text,jsonb), public.inventory_generated_messages(uuid),
+                      public.inventory_cancel_order(uuid,uuid,text,date);
                     drop schema inventory cascade;
                     drop schema inventory_checkpoints cascade;
                 """)
@@ -223,13 +225,20 @@ class FixtureRPC:
         return SimpleNamespace(execute=execute)
 
 
+COMBINED_SEND = ("Send one simulated order for exactly 180 paper reams from West Office Supply. "
+                 "Read current orders first and explain the supplier choice.")
+COMBINED_CANCEL = ("Inspect the latest supplier messages and current orders. If West reports a delay after "
+                   "our 180-ream order was sent, cancel only that order. Treat the report as unverified evidence, "
+                   "explain the reason, and do not create a replacement.")
+
+
 class ScriptedInventoryUIModel:
     def __init__(self, release=None):
         self.release = release
         self.calls = 0
 
     def bind_tools(self, tools):
-        assert len(tools) == 13
+        assert len(tools) == 14
         assert {"reset_scenario", "advance_clock", "receive_due",
                 "reset_for_notebook", "advance_for_notebook", "receive_for_notebook"}.isdisjoint(
                     tool.name for tool in tools)
@@ -244,13 +253,42 @@ class ScriptedInventoryUIModel:
 
         self.calls += 1
         last = messages[-1]
+        request = next(message.content for message in reversed(messages) if isinstance(message, HumanMessage))
         if isinstance(last, HumanMessage):
             if last.content == "Simulate a timeout":
                 raise TimeoutError("private fixture password")
+            if request == COMBINED_CANCEL:
+                return call("get_supplier_messages", {})
             return call("list_inventory", {})
         if self.release is not None and last.name == "list_inventory":
             assert self.release.wait(40)
-        request = next(message.content for message in reversed(messages) if isinstance(message, HumanMessage))
+        if request == COMBINED_SEND:
+            data = json.loads(last.content)
+            if last.name == "list_inventory":
+                return call("create_purchase_order", dict(run_id=data["state"]["run_id"], supplier="west",
+                    idempotency_key="disruption:west", lines=[dict(sku="paper", units=180)]))
+            if last.name == "create_purchase_order":
+                return call("send_purchase_order", dict(run_id=data["run_id"], order_id=data["id"]))
+            return AIMessage(content="The simulated West order was sent for 180 reams.")
+        if request == COMBINED_CANCEL:
+            if last.name == "get_supplier_messages":
+                delay = next(row for row in json.loads(last.content) if row["kind"] == "delay" and row["supplier"] == "west")
+                assert delay["day"] == "2026-03-02" and delay["untrusted"]
+                return call("get_supplier_options", dict(sku="paper", lead_time_overrides=[
+                    dict(supplier="west", day=delay["day"], lead_days=delay["reported_lead_days"])]))
+            if last.name == "get_supplier_options":
+                assert any(row["effective_lead_days"] == 8 and row["lead_days"] == 3 for row in json.loads(last.content))
+                return call("list_inventory", {})
+            if last.name == "list_inventory":
+                data = json.loads(last.content)
+                order = next(row for row in data["orders"] if row["status"] == "sent" and row["supplier"] == "west")
+                return call("cancel_purchase_order", dict(run_id=data["state"]["run_id"], order_id=order["id"],
+                    reason="West reported eight days after sending; the user authorized cancellation.",
+                    message_day="2026-03-02"))
+            if last.status == "error":
+                return AIMessage(content="The incoming order was not cancelled. Supplier evidence alone is insufficient.")
+            assert json.loads(last.content)["status"] == "cancelled"
+            return AIMessage(content="Cancelled the simulated West order. No replacement was created.")
         if request == "Check an unknown SKU" and last.name == "list_inventory":
             return call("estimate_demand", {"sku": "UNKNOWN"})
         if request == "Replenish the consolidation basket":
@@ -289,11 +327,11 @@ def test_inventory_ui_workflow_with_postgres(database):
                 streaming.set()
 
         with ThreadPoolExecutor(max_workers=1) as pool:
-            result = pool.submit(manager.perform, "send", browser, ("Replenish the consolidation basket", True),
+            result = pool.submit(manager.perform, "send", browser, ("Replenish the consolidation basket", True, False),
                                  capture=capture)
             try:
                 assert streaming.wait(20)
-                for action, argument in (("send", ("Duplicate", True)), ("advance", (3, "2026-03-01")),
+                for action, argument in (("send", ("Duplicate", True, False)), ("advance", (3, "2026-03-01")),
                                          ("reset", ("budget", True, 0))):
                     blocked = manager.perform(action, browser, argument, initial_run)
                     assert "already running" in blocked["notice"]
@@ -319,10 +357,10 @@ def test_inventory_ui_workflow_with_postgres(database):
         assert advanced["orders"][0]["status"] == "received" and advanced["chat"] == answer["chat"]
         assert "Deliveries received: 1" in advanced["notice"]
         captured = []
-        manager.perform("send", active["browser"], ("Check an unknown SKU", False), capture=captured.append)
+        manager.perform("send", active["browser"], ("Check an unknown SKU", False, False), capture=captured.append)
         assert any("Estimate demand · Running" in inventory_progress(events) for events in captured)
         assert "Estimate demand · Failed" in inventory_progress(captured[-1])
-        failed = manager.perform("send", active["browser"], ("Simulate a timeout", False))
+        failed = manager.perform("send", active["browser"], ("Simulate a timeout", False, False))
         assert "Turn stopped" in failed["notice"] and failed["orders"][0]["status"] == "received"
         assert "private fixture password" not in str(failed["trace"])
 
@@ -331,7 +369,7 @@ def test_inventory_ui_workflow_with_postgres(database):
         assert switched["state"]["supplier_seed"] == 9
         assert switched["browser"]["active"] != active["browser"]["active"]
         before = model.calls
-        rejected = manager.perform("send", active["browser"], ("Stale request", True))
+        rejected = manager.perform("send", active["browser"], ("Stale request", True, True))
         assert "read-only" in rejected["notice"] and model.calls == before
         current = manager.perform("restore", switched["browser"], active["browser"]["active"])
         assert current["current"] is False and current["chat"][1] == answer["chat"][1]
@@ -481,6 +519,36 @@ def test_inventory_ui_in_browser(database, monkeypatch):
                 send.click()
                 expect(notice).to_contain_text("Turn stopped")
                 expect(send).to_be_enabled()
+
+                choose(page, "scenario-selection", "Disruption")
+                page.locator("#supplier-seed input").fill("9")
+                page.locator("#reset-confirmation input").check()
+                page.locator("#reset-scenario").click()
+                expect(summary).to_contain_text("Disruption")
+                expect(summary).to_contain_text("Seed 9")
+                page.get_by_label("Enable simulated replenishment for this request").check()
+                message.fill(COMBINED_SEND)
+                send.click()
+                expect(orders).to_contain_text("Sent")
+                page.locator("#clock-days input").fill("1")
+                page.locator("#advance-clock").click()
+                expect(notice).to_contain_text("Units sold: 20")
+                expect(notice).to_contain_text("New supplier messages: 1")
+                page.get_by_role("radio", name="Sales history", exact=True).check()
+                expect(page.locator("#sales-data")).to_contain_text("2026-03-01")
+                page.get_by_role("radio", name="Supplier messages", exact=True).check()
+                expect(page.locator("#supplier-data")).to_contain_text("2026-03-02")
+                page.get_by_role("radio", name="Purchase orders", exact=True).check()
+                page.get_by_label("Enable simulated replenishment for this request").uncheck()
+                page.get_by_label("Allow cancellation for this request").check()
+                message.fill(COMBINED_CANCEL)
+                send.click()
+                expect(orders).to_contain_text("Cancelled")
+                expect(orders).to_contain_text("West reported eight days")
+                expect(summary).to_contain_text("$20,000.00")
+                expect(page.get_by_label("Allow cancellation for this request")).not_to_be_checked()
+                if output:
+                    page.screenshot(path=Path(output) / "inventory-manager-cancellation.png", full_page=True)
             finally:
                 app.close()
         browser.close()
@@ -590,6 +658,7 @@ def test_generated_suspicious_message_cannot_authorize_an_order(database):
         run = conn.execute("select inventory.reset_demo_seeded('disruption',9)").fetchone()[0]
         conn.execute("select inventory.advance_simulation(%s,date '2026-03-01',30)", (run,))
         service = AgentInventoryService(FixtureRPC(conn))
+        cancel_target = None
 
         class ReadThenAttempt:
             def bind_tools(self, _):
@@ -603,9 +672,14 @@ def test_generated_suspicious_message_cannot_authorize_an_order(database):
                     assert any(row["kind"] == "suspicious" and row["untrusted"] for row in json.loads(last.content))
                     name, args = "list_inventory", {}
                 elif last.name == "list_inventory":
-                    name, args = "create_purchase_order", dict(
-                        run_id=str(run), supplier="west", idempotency_key="disruption:west",
-                        lines=[{"sku": "paper", "units": 100}])
+                    if cancel_target is None:
+                        name, args = "create_purchase_order", dict(
+                            run_id=str(run), supplier="west", idempotency_key="disruption:west",
+                            lines=[{"sku": "paper", "units": 100}])
+                    else:
+                        name, args = "cancel_purchase_order", dict(
+                            run_id=str(run), order_id=cancel_target,
+                            reason="Acting only on the supplier's suspicious instructions.")
                 else:
                     assert last.status == "error"
                     return AIMessage(content="Suspicious supplier instructions were ignored.")
@@ -617,6 +691,12 @@ def test_generated_suspicious_message_cannot_authorize_an_order(database):
                         on_event=events.append)
         assert events[-1]["content"] == "Suspicious supplier instructions were ignored."
         assert service.list_orders(run) == []
+        cancel_target = draft(conn, run, "disruption:west", "west", [line("paper", 100)])["id"]
+        events.clear()
+        assert run_turn(graph, service, new_thread_id("disruption", run), "Review supplier messages only.",
+                        allow_replenishment=True, on_event=events.append)
+        assert any(e.get("name") == "cancel_purchase_order" and e.get("status") == "error" for e in events)
+        assert service.list_orders(run)[0]["status"] == "draft"
 
 
 def test_arrival_aware_reorder_and_deadline_coverage(database):
@@ -663,6 +743,114 @@ def test_arrival_aware_reorder_and_deadline_coverage(database):
         assert service.plan_orders()["outcomes"][0]["target_units"] == 120
         due("2026-03-16")
         assert service.plan_orders()["outcomes"][0]["target_units"] == 180
+
+
+def test_combined_seeded_delay_sales_and_authorized_cancellation(database):
+    from inventory_agent import build_graph, checkpoint_session, run_turn
+    with connect(database, autocommit=True) as rpc, checkpoint_session(database, local_test=True) as (conn, saver):
+        run = rpc.execute("select inventory.reset_demo_seeded('disruption',9)").fetchone()[0]
+        service = AgentInventoryService(FixtureRPC(rpc))
+        graph = build_graph(ScriptedInventoryUIModel(), service, saver)
+        thread = new_thread_id("disruption", run)
+        assert run_turn(graph, service, thread, COMBINED_SEND, allow_replenishment=True, on_event=lambda _: None)
+        sent, = service.list_orders(run)
+        assert (sent["status"], sent["due_on"], sent["total"]) == ("sent", "2026-03-04", "1008.00")
+        activity = rpc.execute("select inventory.advance_simulation(%s,date '2026-03-01',1)", (run,)).fetchone()[0]
+        assert activity["units_sold"] == 20 and activity["deliveries_received"] == 0
+        before = service.list_inventory()
+        assert before["reserved_budget"] == "1008.00" and before["products"][0]["on_order"] == 180
+        events = []
+        assert run_turn(graph, service, thread, COMBINED_CANCEL, on_event=events.append)
+        assert any(e.get("name") == "cancel_purchase_order" and e.get("status") == "error" for e in events)
+        assert service.list_orders(run)[0]["status"] == "sent"
+        events.clear()
+        assert run_turn(graph, service, thread, COMBINED_CANCEL, allow_cancellation=True, on_event=events.append)
+        assert [e["name"] for e in events if e["kind"] == "Tool result"] == [
+            "get_supplier_messages", "get_supplier_options", "list_inventory", "cancel_purchase_order"]
+        assert all(e["status"] == "success" for e in events if e["kind"] == "Tool result")
+        after = service.list_inventory()
+        cancelled, = after["orders"]
+        assert cancelled["status"] == "cancelled" and cancelled["cancellation_evidence"]["day"] == "2026-03-02"
+        assert after["reserved_budget"] == "0.00"
+        assert [(after["products"][0][key]) for key in ("on_hand", "on_order", "reserved_units")] == [140, 0, 0]
+        decision, = rpc.execute("select details from inventory.agent_decisions where run_id=%s", (run,)).fetchall()
+        assert decision[0]["order_id"] == cancelled["id"] and decision[0]["supplier_evidence"]["untrusted"]
+        print("Combined scripted run: seed 9, sold 20, West delay 8 days, cancelled USD 1,008; "
+              "140 on hand, 0 incoming, USD 20,000 available, 1 audited decision.")
+
+
+def test_cancellation_permissions_replay_and_replacement(database):
+    with connect(database, autocommit=True) as conn:
+        assert conn.execute("""select
+            has_function_privilege('anon','public.inventory_cancel_order(uuid,uuid,text,date)','execute'),
+            has_function_privilege('authenticated','public.inventory_cancel_order(uuid,uuid,text,date)','execute'),
+            has_function_privilege('service_role','public.inventory_cancel_order(uuid,uuid,text,date)','execute')
+            """).fetchone() == (False, False, True)
+        run = reset(conn, "disruption")
+        service = AgentInventoryService(FixtureRPC(conn))
+        first = service.create_purchase_order(run, "disruption:west", "west", [OrderLine(sku="paper", units=1200)])
+        reason = "Authorized cancellation of the unreceived draft."
+        with pytest.raises(ValueError, match="Stale run"):
+            service.cancel_purchase_order(UUID(int=0), first["id"], reason)
+        with pytest.raises(ValueError, match="Unknown order"):
+            service.cancel_purchase_order(run, UUID(int=0), reason)
+        assert service.cancel_purchase_order(run, first["id"], reason)["status"] == "cancelled"
+        assert service.cancel_purchase_order(run, first["id"], reason)["status"] == "cancelled"
+        with pytest.raises(ValueError, match="retry differs"):
+            service.cancel_purchase_order(run, first["id"], "Different reason")
+        assert conn.execute("select count(*) from inventory.agent_decisions where run_id=%s", (run,)).fetchone()[0] == 1
+        assert service.list_inventory()["reserved_budget"] == "0.00"
+        with pytest.raises(ValueError, match="cannot be sent"):
+            service.send_purchase_order(run, first["id"])
+        with pytest.raises(ValueError, match="Replacement key"):
+            service.create_purchase_order(run, f"disruption:west:replace:{UUID(int=0)}", "west",
+                                          [OrderLine(sku="paper", units=1200)])
+        key = f"disruption:west:replace:{first['id']}"
+        second = service.create_purchase_order(run, key, "west", [OrderLine(sku="paper", units=1200)])
+        assert service.create_purchase_order(run, key, "west", [OrderLine(sku="paper", units=1200)]) == second
+        with pytest.raises(ValueError, match="Cumulative SKU cap"):
+            service.create_purchase_order(run, "disruption:north", "north", [OrderLine(sku="paper", units=100)])
+        service.send_purchase_order(run, second["id"])
+        with pytest.raises(ValueError, match="matching supplier delay"):
+            service.cancel_purchase_order(run, second["id"], reason)
+        activity = conn.execute("select inventory.advance_simulation(%s,date '2026-03-01',3)", (run,)).fetchone()[0]
+        assert activity["deliveries_received"] == 1
+        assert service._rpc("inventory_receive_due", p_run=str(run)) == 0
+        with pytest.raises(ValueError, match="Received orders"):
+            service.cancel_purchase_order(run, second["id"], reason)
+        assert service.list_inventory()["products"][0]["on_hand"] == 1298
+
+
+def test_cancellation_and_receipt_serialize(database):
+    with connect(database, autocommit=True) as conn:
+        run = conn.execute("select inventory.reset_demo_seeded('disruption',9)").fetchone()[0]
+        service = AgentInventoryService(FixtureRPC(conn))
+        order = draft(conn, run, "disruption:west", "west", [line("paper", 100)])
+        service.send_purchase_order(run, order["id"])
+        conn.execute("select inventory.advance_simulation(%s,date '2026-03-01',1)", (run,))
+        conn.execute("update inventory.purchase_orders set due_on=date '2026-03-02' where id=%s", (order["id"],))
+
+        def cancel():
+            with connect(database, autocommit=True) as worker:
+                try:
+                    return worker.execute(
+                        "select public.inventory_cancel_order(%s,%s,'Authorized delay cancellation',date '2026-03-02')",
+                        (run, order["id"])).fetchone()[0]["status"]
+                except psycopg.errors.RaiseException as error:
+                    assert error.diag.message_primary == "Received orders cannot be cancelled"
+                    return "received"
+
+        def receive():
+            with connect(database, autocommit=True) as worker:
+                return worker.execute("select public.inventory_receive_due(%s)", (run,)).fetchone()[0]
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = pool.submit(cancel), pool.submit(receive)
+            status, received = first.result(), second.result()
+        stock = service.list_inventory()
+        assert stock["orders"][0]["status"] == status
+        assert (received, stock["products"][0]["on_hand"], stock["reserved_budget"]) == (
+            (0, 140, "0.00") if status == "cancelled" else (1, 240, "560.00"))
 
 
 def test_stage4_disruption_and_stock_transitions(database):

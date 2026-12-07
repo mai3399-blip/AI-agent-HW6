@@ -212,6 +212,10 @@ class InventoryService:
                 "Inactive SKU", "Supplier does not offer SKU", "Invalid pack or MOQ",
                 "Supplier minimum merchandise not met", "Shared budget exceeded",
                 "Cumulative SKU cap exceeded",
+                "Enter a cancellation reason", "Received orders cannot be cancelled",
+                "Cancellation retry differs from the recorded cancellation",
+                "Use a matching supplier delay reported after sending", "Cancelled orders cannot be sent",
+                "Replacement key requires a cancelled order for this supplier and run",
             }
             message = getattr(error, "message", None)
             if isinstance(message, str) and message in safe_messages:
@@ -385,6 +389,14 @@ class InventoryService:
 
     def send_purchase_order(self, run_id: UUID, order_id: UUID) -> dict:
         return self._display_order(self._rpc("inventory_send_order", p_run=str(run_id), p_order=str(order_id)))
+
+    def cancel_purchase_order(self, run_id: UUID, order_id: UUID,
+                              reason: Annotated[str, Field(min_length=1, max_length=2000)],
+                              message_day: date | None = None) -> dict:
+        return self._display_order(self._rpc(
+            "inventory_cancel_order", p_run=str(run_id), p_order=str(order_id),
+            p_reason=reason, p_message_day=message_day.isoformat() if message_day else None,
+        ))
 
     def log_decision(self, run_id: UUID, rationale: str,
                      excluded_sales: list[SalesRecordID] | None = None) -> str:

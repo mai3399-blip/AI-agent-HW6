@@ -148,7 +148,7 @@ def test_responses_preflight_and_agent_tool_result_round_trip(monkeypatch):
     assert {tool["name"] for tool in preflight["tools"]} == {"check_tool_call"}
     assert preflight["tool_choice"] == "required"
     names = {tool["name"] for tool in first_turn["tools"]}
-    assert len(names) == 13 and "check_tool_call" not in names
+    assert len(names) == 14 and "check_tool_call" not in names
 
     class OriginalSchemaService(FixtureService):
         def calculate_eoq(self, sku: str, supplier: str, holding_rate: Decimal,

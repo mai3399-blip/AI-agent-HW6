@@ -23,7 +23,7 @@ def runner(monkeypatch):
         events.append(("reset", key))
         return f"{key}:{run}:{uuid4()}"
 
-    def turn(graph, service, thread, request, *, allow_replenishment, on_event):
+    def turn(graph, service, thread, request, *, allow_replenishment, allow_cancellation=False, on_event):
         key = current["scenario"]
         events.append(("turn", key))
         assert thread.split(":")[1] == current["run_id"]

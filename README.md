@@ -97,7 +97,7 @@ operator app.
 **Why are reset and clock advancement operator controls?** They can replace a
 run or advance time for every conversation using the simulation. The UI confirms
 reset, checks the displayed run, and calls the notebook operator utilities.
-None of these controls is in the 13-tool model registry.
+None of these controls is in the model registry.
 
 **What should the interface show while tools are running?** A processing
 indicator and only the calls the graph actually emits. Tool calls become
@@ -170,6 +170,33 @@ unit price, and zero fees produce USD 1,008. The handout's 520 reams and
 USD 2,937 are not reproducible from these inputs. Even 520 units at the seeded
 West terms cost USD 2,912. The prior live model independently selected
 180 reams, which is a recorded model action rather than a calculation test.
+
+## Task 5 · Cancel simulated orders
+
+The graph exposes 14 typed tools. For an authorized cancellation turn, enable
+**Allow cancellation for this request** and state the action in the message.
+The toggle clears after each send. The agent reads current orders. For sent
+orders it also reads and cites the matching supplier delay reported after
+sending. An unreceived draft can be cancelled with a reason alone.
+
+Cancellation retains the order, its lines, due date, reason, and any linked
+report. It releases the outstanding budget and quantity-cap reservation and
+removes unreceived stock from incoming inventory. Received orders retain their
+commitment and cannot be cancelled. Cancellation, receipts, and normal writes
+use the same run lock. An identical cancellation retry returns the recorded
+row and creates no extra audit event. A changed reason or report on retry
+is rejected. The current-run audit remains until an explicit reset replaces
+that simulation. Retired conversation transcripts remain available.
+
+For a legitimate same-supplier replacement, use the stable key
+`scenario:supplier:replace:<cancelled-order-id>`. The database verifies the
+referenced cancelled order and applies the normal budget, pack, and quantity
+checks. A newly selected supplier can use its standard `scenario:supplier`
+key. All actions remain simulated.
+
+[Run log and live demo guide](scenarios.md) ·
+[Final acceptance matrix](docs/homework-6-acceptance.md) ·
+[Migration deployment and verification](migrations/README.md)
 
 ## Homework 5 reference
 

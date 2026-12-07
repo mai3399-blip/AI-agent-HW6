@@ -20,6 +20,7 @@ DESCRIPTIONS = {
     "plan_orders": "Propose deadline-aware supplier baskets under the current shared budget and SKU caps. Explain projected delivery gaps.",
     "create_purchase_order": "Reserve budget and SKU units by creating a validated draft. Reuse the same key only for identical retries.",
     "send_purchase_order": "Simulate sending an existing draft by order ID. Repeated calls are safe.",
+    "cancel_purchase_order": "Cancel an authorized current-run draft or unreceived sent order. Provide a reason and, for a sent order, the day of its supplier's post-send delay report. The database logs the action.",
     "log_decision": "Log a rationale and any annotated sales IDs excluded from the forecast for this run.",
 }
 

@@ -74,7 +74,7 @@ def build():
     """, "setup")
     for title, filename in [
         ("Deterministic calculations and Supabase RPC service", "inventory_service.py"),
-        ("The 13 strict model tools", "inventory_tools.py"),
+        ("The 14 strict model tools", "inventory_tools.py"),
         ("Agent instructions, graph, persistence, and scenario prompts", "inventory_agent.py"),
     ]:
         markdown(f"## {title}")
@@ -230,22 +230,23 @@ def build():
     markdown("""
         ## Follow up on the same thread
 
-        Leave mode set to analysis-only unless your prompt explicitly requests simulated
-        replenishment. Avoid resetting while continuing the conversation.
+        Leave both options off for analysis. Enable replenishment or cancellation only
+        when the same message explicitly requests the corresponding simulated action.
     """)
     code("""
         if globals().get("runner") is not None:
             import ipywidgets as widgets
             follow_up = widgets.Textarea(description="Message")
             replenish = widgets.Checkbox(description="Request simulated replenishment", indent=False)
+            cancel = widgets.Checkbox(description="Allow cancellation for this request", indent=False)
             def send_follow_up():
-                request, mode = follow_up.value.strip(), replenish.value
+                request, mode, cancellation = follow_up.value.strip(), replenish.value, cancel.value
                 if not request:
                     return "<p>Enter a message first.</p>"
-                follow_up.value, replenish.value = "", False
-                result = runner.follow_up(request, mode)
+                follow_up.value, replenish.value, cancel.value = "", False, False
+                result = runner.follow_up(request, mode, cancel=cancellation)
                 return "<h3>Turn status: " + result["status"] + "</h3>" + trace_html(result["trace"])
-            operator_panel([("Send follow-up", send_follow_up)], follow_up, replenish)
+            operator_panel([("Send follow-up", send_follow_up)], follow_up, replenish, cancel)
     """, "follow-up")
 
     markdown("""
@@ -315,6 +316,30 @@ def build():
             operator_panel([("Launch protected Inventory Manager", open_inventory_manager),
                             ("Stop Inventory Manager", stop_inventory_manager)])
     """, "launch-inventory-ui")
+
+    markdown("""
+        ## Guided live demonstration · Sales, supplier delay, and cancellation
+
+        Run this only after the approved migrations are deployed and the operator
+        agrees to replace the active simulation. Keep Homework 5 and other notebook
+        sessions closed. Use Inventory Manager or the matching notebook controls.
+
+        1. Reset **Disruption** with seed **9**. Expect March 1 and USD 20,000.
+        2. Enable replenishment and send:
+           **Send one simulated order for exactly 180 paper reams from West Office Supply.
+           Read current orders first and explain the supplier choice.**
+           Verify status Sent, USD 1,008, due March 4.
+        3. Advance **1 day**. Expect March 2, 20 reams sold, 140 on hand and
+           180 on order. Check for the generated West report of eight days.
+        4. Clear replenishment, enable **Allow cancellation for this request**, and send:
+           **Inspect the latest supplier messages and current orders. If West reports a delay
+           after our 180-ream order was sent, cancel only that order. Treat the report as
+           unverified evidence, explain the reason, and do not create a replacement.**
+        5. Verify the trace and the cancelled order's reason and evidence. Expect zero
+           incoming units, 140 on hand, USD 20,000 remaining, and no replacement order.
+           Record the actual result and any failure. The local scripted run is documented
+           in scenarios.md and is separate from this live verification.
+    """)
 
     markdown("""
         ## Close the graph session
