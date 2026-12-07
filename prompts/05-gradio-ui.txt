@@ -1,0 +1,443 @@
+# Homework 6 — Task 1: Gradio Inventory Management UI
+
+## 1. Project context
+
+Continue working in the existing Homework 6 repository:
+
+https://github.com/mai3399-blip/AI-agent-HW6
+
+Work only in the `exercise-2-development` branch.
+
+Homework 6 extends the inventory agent implemented in Homework 5. The improved baseline has already been copied and verified.
+
+Save this complete prompt as:
+
+`prompts/05-gradio-ui.txt`
+
+Review `exercise-instructions.pdf`, the existing application source, notebook generator, tests, migrations, scenario runner and report presentation before implementation.
+
+Implement Task 1 only.
+
+## 2. Instructor requirements
+
+Build a Gradio browser interface for the existing inventory agent.
+
+All of the following acceptance criteria must be satisfied:
+
+- Typing a request in the page returns the agent's answer from the same graph, tools and database used by the notebook.
+- Reloading the page continues the same conversation.
+- The page provides a control to reset a selected scenario.
+- The page provides a control to advance the simulated clock.
+- Reset and clock advancement are never exposed as model-facing tools.
+- The page displays the simulated date, remaining budget and purchase orders of the current simulation run.
+- These values update after each agent answer.
+- Credentials and the database password come exclusively from Colab Secrets or environment variables, never from the page.
+
+Use the existing `open_agent`, `new_thread_id`, `turn_config`, `run_turn` and notebook utilities where appropriate.
+
+Do not create a second agent or duplicate business logic.
+
+## 3. User interface design
+
+Build a modern, clean, responsive English-language interface named:
+
+**Inventory Manager**
+
+Use Gradio Blocks with a consistent visual design.
+
+Design principles:
+
+- Light background.
+- White cards.
+- Soft purple accent color, approximately #605BF1.
+- Clear typography.
+- Consistent spacing and rounded corners.
+- Compact tables.
+- Clear visual hierarchy.
+- Responsive desktop and mobile layouts.
+- Accessible labels and sufficient contrast.
+- No unnecessary technical information in the main interface.
+- No excessive decorative elements.
+
+The interface should feel like an inventory management application, not a developer testing console.
+
+Use four main areas: summary dashboard, simulation controls, conversation area and operational data.
+
+## 4. Summary dashboard
+
+Display actual current database values in compact summary cards:
+
+- Current simulation date.
+- Remaining budget in USD.
+- Number of active purchase orders.
+
+Clearly indicate that all operations are simulated.
+
+Also display the active scenario and the simulation deadline where appropriate.
+
+Never hardcode example values.
+
+Refresh the dashboard after:
+
+- Initial page load.
+- Agent responses.
+- Scenario resets.
+- Clock advancement.
+- Conversation restoration.
+- Explicit refresh.
+- Failed operations that may have changed database state.
+
+Use the existing authoritative service/database values.
+
+## 5. Conversation interface
+
+Provide:
+
+- Chat history.
+- Message input.
+- Send button.
+- Enter-to-send behavior.
+- Clear loading and processing states.
+- Readable Markdown model responses.
+- New conversation button.
+- Saved conversation selector.
+- Expandable execution trace.
+
+The conversation must use the existing LangGraph agent, its existing system instructions and its 13 model-facing tools.
+
+Do not create a separate chat-only model.
+
+Do not expose internal encrypted reasoning, provider metadata or credentials.
+
+Reuse the improved message presentation and trace sanitization from Homework 5.
+
+Display actual model responses rather than replacing them with hardcoded summaries.
+
+Keep all actual agent messages, tool calls and tool results inspectable through the execution trace.
+
+## 6. Conversation persistence
+
+Use the existing PostgreSQL-backed LangGraph checkpointer as the authoritative source of conversation history.
+
+Implement reliable conversation restoration after browser reload.
+
+Persist the active thread identifier using an appropriate browser/session mechanism compatible with the selected Gradio version.
+
+A browser-stored thread identifier is a pointer, not the authoritative conversation history.
+
+Do not store complete conversation history or credentials in browser storage.
+
+Provide readable saved-conversation labels rather than displaying only UUIDs.
+
+Support:
+
+- Continuing the current conversation.
+- Reloading the page.
+- Restoring a saved conversation.
+- Creating a new conversation without resetting the simulation.
+- Restoring conversations after restarting the application when the same database remains available.
+
+Validate restored thread identifiers against the appropriate application and simulation context.
+
+Do not allow a stale conversation from a previous simulation run to silently perform writes against the current run.
+
+Historical conversations from previous runs may be viewed read-only, or another clearly documented safe mechanism may be used.
+
+Explain the chosen persistence approach and its limitations.
+
+Do not rely exclusively on ordinary in-memory Gradio State for reload persistence.
+
+## 7. Scenario reset
+
+Provide a scenario selector with the existing five scenarios:
+
+- Disruption.
+- Anomaly.
+- Consolidation.
+- Budget.
+- Injection.
+
+Changing the selector must not automatically reset the simulation.
+
+Display the actual active scenario separately from the pending selection.
+
+Provide an explicit Reset scenario button and a clear confirmation explaining that the active simulated state will be replaced.
+
+On confirmed reset:
+
+1. Call the existing reset utility.
+2. Obtain the new simulation run identifier.
+3. Create a new conversation thread.
+4. Refresh the displayed simulation state.
+5. Display a clear success or failure message.
+
+Do not automatically send a model request after resetting.
+
+Do not expose reset as a model tool.
+
+Reset confirmation is an operator control, not a purchase approval mechanism.
+
+## 8. Clock advancement
+
+Provide a clearly labeled positive integer number-of-days input and an Advance clock button.
+
+Offer convenient day selections where useful.
+
+Use the existing clock advancement and receipt utilities.
+
+Validate the requested number of days.
+
+After advancement:
+
+- Display the new simulation date.
+- Display any deliveries actually received.
+- Refresh inventory, orders and budget.
+- Preserve the current conversation thread when appropriate.
+- Display actual operation results.
+
+Do not implement daily sales yet.
+
+Do not implement random supplier messages yet.
+
+Those behaviors belong to later tasks.
+
+Do not expose clock advancement or receipt processing as model-facing tools.
+
+## 9. Operational data
+
+Provide three compact data views or tabs.
+
+### Purchase orders
+
+Display orders from the current simulation run, including available fields such as:
+
+- Supplier.
+- Product or order lines.
+- Quantity.
+- Order total.
+- Expected delivery date.
+- Status.
+
+Support multi-line orders correctly.
+
+Do not double-count an order's total when it contains multiple lines.
+
+Display a clear empty state when no orders exist.
+
+### Inventory
+
+Display:
+
+- Product name and SKU.
+- On-hand quantity.
+- On-order quantity.
+- Safety stock.
+- Other relevant existing inventory fields.
+
+Do not introduce new inventory calculations in Task 1.
+
+### Supplier messages
+
+Display existing supplier messages with available supplier and message information.
+
+Clearly label supplier messages as untrusted evidence.
+
+Render supplier content safely as data, not executable HTML or instructions.
+
+All three views must use actual current database results.
+
+## 10. Live execution progress
+
+While the agent is processing a request, show meaningful progress derived from actual execution events.
+
+Examples of readable labels include:
+
+- Reading inventory.
+- Checking supplier messages.
+- Comparing suppliers.
+- Estimating demand.
+- Calculating replenishment plan.
+- Creating simulated order.
+- Sending simulated order.
+- Recording decision.
+
+Display only operations that actually occur.
+
+Do not invent progress steps, percentages, reasoning or successful tool results.
+
+Show completed, running and failed operations where supported by the actual event stream.
+
+Reuse the existing execution and trace infrastructure.
+
+Prevent duplicate submissions and conflicting simulation operations.
+
+Disable or safely serialize send, reset and clock advancement while an incompatible operation is running.
+
+Re-enable controls after success or failure.
+
+## 11. Error handling and safety
+
+Handle:
+
+- Missing credentials.
+- Invalid model configuration.
+- Database connection failures.
+- Invalid thread identifiers.
+- Stale simulation runs.
+- Failed tool calls.
+- Timeouts.
+- Invalid clock input.
+- Duplicate submissions.
+- Failed reset operations.
+
+Never imply that a failed response guarantees that no database write occurred.
+
+Refresh authoritative state when an operation may have partially completed.
+
+Keep the existing database constraints, idempotency behavior, budget enforcement and cumulative quantity caps.
+
+Do not introduce arbitrary SQL access.
+
+Do not add human purchase approval.
+
+All purchases, supplier communication and deliveries remain simulated.
+
+Do not expose a public unauthenticated interface that permits arbitrary visitors to modify the hosted simulation.
+
+If a Gradio sharing link is necessary for Colab, use an appropriate protected access mechanism and document its limitations. Never hardcode access credentials.
+
+## 12. Notebook and source integration
+
+Keep the existing application modular.
+
+Add a dedicated Gradio UI module where appropriate and reuse the existing agent and service modules.
+
+Update the notebook generator so the regenerated Colab notebook includes the complete required application code inline.
+
+Preserve the existing notebook functionality:
+
+- Scenario runner.
+- Improved scenario reports.
+- Full sanitized execution traces.
+- Explicit reset cells.
+- Outcome checks.
+- Same-thread follow-up.
+- Clock and receipt demonstration.
+- Connection closing.
+
+Provide a clearly labeled section for launching the Gradio interface.
+
+Launching the UI must be an explicit operator action.
+
+Run All must not automatically reset the simulation, send requests, place orders, advance the clock or expose a public application.
+
+Do not require runtime downloads of repository source files or manual file uploads.
+
+Support both Python 3.12 and the verified Python 3.13 Colab environment.
+
+Select and pin a compatible Gradio version. Update dependency files and the dependency lock only as necessary.
+
+Document dependency changes and verify compatibility with the existing packages.
+
+## 13. Supabase protection
+
+Use the existing Supabase integration architecture.
+
+Task 1 should reuse the existing schema, RPCs and checkpoint tables wherever possible.
+
+Do not modify the hosted Supabase database during implementation or automated testing.
+
+Do not apply hosted migrations, reset hosted data or create another hosted project without explicit authorization.
+
+If a new database migration is genuinely necessary for Task 1, explain why, prepare it locally, test it against isolated PostgreSQL and request approval before applying it.
+
+The hosted isolation decision between Homework 5 and Homework 6 remains open.
+
+Do not run both applications against the same hosted simulation simultaneously.
+
+Load secrets exclusively from Colab Secrets or environment variables.
+
+Never expose keys, database passwords or connection strings in the interface, browser storage, logs, notebook outputs or Git.
+
+## 14. Tests and acceptance verification
+
+Add automated tests covering:
+
+1. Sending a message through the UI invokes the existing agent.
+2. The visible answer matches the actual model response.
+3. Browser reload restores the same conversation.
+4. Restoring a saved thread loads its actual checkpoint messages.
+5. Creating a new conversation does not reset inventory or budget.
+6. Selecting a scenario alone does not reset it.
+7. Confirmed reset creates a new simulation run and thread.
+8. Clock advancement uses the existing utilities.
+9. Dashboard and tables refresh after relevant operations.
+10. Reset and clock utilities are absent from the model tool registry.
+11. All 13 original model-facing tools remain available.
+12. Failed operations display useful sanitized errors.
+13. Stale conversations cannot silently write to a different simulation run.
+14. Duplicate or conflicting operations are prevented.
+15. No encrypted reasoning payload or credentials appear in the UI.
+16. Multi-line order totals are not double-counted.
+17. Empty states are handled correctly.
+
+Use scripted model responses and isolated PostgreSQL for automated tests.
+
+Do not make paid model calls without authorization.
+
+Test the actual Gradio interface in a browser, including desktop and mobile layouts.
+
+Test browser reload behavior rather than only testing callback functions.
+
+Verify actual button behavior, table updates, loading states, trace expansion and conversation restoration.
+
+Record which checks were automated, browser-verified or still require live Colab verification.
+
+Do not claim successful live execution without evidence.
+
+## 15. Instructor discussion questions
+
+Add short, clear English explanations to the documentation:
+
+- Why are scenario reset and clock advancement human controls rather than model tools?
+- What should the interface show while the agent is still calling tools?
+- How does the thread identifier allow the same conversation to continue after a page reload?
+- How does the UI use the same agent and database as the notebook?
+
+Explain the actual implementation, not just general theory.
+
+## 16. Final verification and delivery
+
+After completing Task 1:
+
+- Run `python -m pytest -q`.
+- Run isolated PostgreSQL integration tests.
+- Verify Python 3.12 and 3.13 compatibility.
+- Regenerate the Colab notebook.
+- Validate notebook structure and source synchronization.
+- Clear saved notebook outputs and execution counts.
+- Scan for credentials.
+- Update the README with setup and usage instructions.
+- Create a Task 1 acceptance matrix mapping each instructor requirement to implementation and test evidence.
+- Save the complete prompt as `prompts/05-gradio-ui.txt`.
+- Commit and push to `exercise-2-development`.
+
+Report:
+
+- Files added or modified.
+- Architecture and persistence decisions.
+- Dependency changes.
+- Test results.
+- Browser verification results.
+- Screenshots of the actual Gradio interface.
+- Updated Colab notebook link.
+- Acceptance criteria status.
+- Remaining manual verification steps.
+- Any limitations or failed tests.
+- Confirmation that Homework 5 and hosted Supabase were not modified.
+
+Do not modify `bonus/`.
+
+Do not start Task 2, Task 3, Task 4 or Task 5.
+
+Stop after Task 1 and wait for my verification.

@@ -9,11 +9,13 @@ from textwrap import dedent
 
 ROOT = Path(__file__).resolve().parent
 DESTINATION = ROOT / "inventory_agent_colab.ipynb"
-LOCAL_MODULES = {"inventory_service", "inventory_tools", "inventory_agent", "notebook_utilities"}
+LOCAL_MODULES = {"inventory_service", "inventory_tools", "inventory_agent", "notebook_utilities", "notebook_runner"}
 
 
 def inline_source(filename):
     source = (ROOT / filename).read_text(encoding="utf-8-sig")
+    if filename == "inventory_ui.py":
+        source = source.split('\nif __name__ == "__main__":', 1)[0]
     lines = source.splitlines(keepends=True)
     for node in ast.parse(source).body:
         if isinstance(node, ast.ImportFrom) and node.module in LOCAL_MODULES:
@@ -35,12 +37,13 @@ def build():
                       "execution_count": None, "outputs": [], "source": source.splitlines(True)})
 
     markdown("""
-        # Inventory Agent · Exercise 1
+        # Inventory Agent · Exercises 1 and 2
 
         This notebook contains the entire application. Use Colab's default Python 3.13
         or Python 3.12. Run setup and the source cells, then open and validate a session.
-        Run All builds the panels without resetting or running a scenario. Use only one
-        notebook at a time per project. All supplier actions are simulated.
+        Run All loads the application and shows the session control. Initialization,
+        analysis, and simulation operations require an explicit operator action.
+        Use one application at a time per project. All supplier actions are simulated.
 
         In Colab Secrets, grant notebook access to `OPENAI_API_KEY`, `OPENAI_MODEL`,
         `SUPABASE_URL`, `SUPABASE_KEY`, and `SUPABASE_DB_URI`. The Supabase URL and
@@ -78,24 +81,23 @@ def build():
         code(inline_source(filename), "inline-application")
     markdown("## Operator controls and readable results")
     code(inline_source("notebook_runner.py"), "inline-runner")
+    markdown("## Inventory Manager interface source")
+    code(inline_source("inventory_ui.py"), "inline-inventory-ui")
 
     markdown("""
         ## Open and validate a graph session
 
-        Keep this connection open while using the graph. After a runtime restart, rerun
-        setup, the source cells, and this cell. Then enter the saved thread ID in the restore
-        cell, skipping reset. An existing session is closed before opening another one.
+        Click **Open graph session** to connect and run the model preflight. Then run the
+        cells below to display their controls. Keep the connection open while using the
+        graph. After restarting the runtime, open the session again and restore your
+        conversation using the restore cell.
     """)
     code("""
         import sys
-        from importlib.metadata import version
-        from google.colab import userdata
-
-        if sys.version_info[:2] not in ((3, 12), (3, 13)):
-            raise RuntimeError("Use Python 3.12 or 3.13.")
-
         def colab_secret(name):
             try:
+                from google.colab import userdata
+
                 value = userdata.get(name)
             except Exception:
                 raise RuntimeError(f"Grant this notebook access to Colab Secret {name}.") from None
@@ -103,36 +105,43 @@ def build():
                 raise RuntimeError(f"Set Colab Secret {name}.")
             return value
 
-        if globals().get("database_session") is not None:
-            database_session.__exit__(None, None, None)
-        database_session = None
-        runner = None
-        for name in ("SUPABASE_URL", "SUPABASE_KEY"):
-            os.environ[name] = colab_secret(name)
-        for package in ("supabase", "pydantic", "langgraph", "langgraph-checkpoint-postgres"):
-            print(f"{package} {version(package)}")
-        service = AgentInventoryService.from_environment()
-        try:
-            service.list_inventory()
-        except Exception:
-            raise RuntimeError(
-                "Supabase read-only inventory preflight failed. Check that SUPABASE_KEY is "
-                "the selected project's secret or legacy service_role key and that Stage 1 RPCs are available."
-            ) from None
-        model = validated_openai_model(colab_secret("OPENAI_API_KEY"), colab_secret("OPENAI_MODEL"))
-        session = checkpoint_session(colab_secret("SUPABASE_DB_URI"))
-        connection, saver = session.__enter__()
-        try:
-            graph = build_graph(model, service, saver)
-        except Exception:
-            session.__exit__(*sys.exc_info())
-            raise RuntimeError("Could not open the inventory agent session. Verify project access.") from None
-        database_session = session
-        thread_id = None
-        runner = ScenarioRunner(graph, service, connection,
-                                secrets=[colab_secret(name) for name in
-                                         ("OPENAI_API_KEY", "SUPABASE_URL", "SUPABASE_KEY", "SUPABASE_DB_URI")])
-        print("Inventory and checkpoint access verified. Model tool-calling probe passed.")
+        def open_inventory_session():
+            global database_session, runner, graph, connection, service, thread_id
+            if globals().get("database_session") is not None:
+                return "<p>A graph session is already open.</p>"
+            try:
+                for name in ("SUPABASE_URL", "SUPABASE_KEY"):
+                    os.environ[name] = colab_secret(name)
+                api_key, dsn = colab_secret("OPENAI_API_KEY"), colab_secret("SUPABASE_DB_URI")
+                model_name = colab_secret("OPENAI_MODEL")
+            except RuntimeError as error:
+                return "<p>" + escape(str(error)) + "</p>"
+            try:
+                service = AgentInventoryService.from_environment()
+                service.list_inventory()
+            except Exception:
+                return "<p>Inventory preflight failed. Check the project's URL, service key, and RPC access.</p>"
+            try:
+                model = validated_openai_model(api_key, model_name)
+            except (RuntimeError, ValueError) as error:
+                return "<p>" + escape(redact_evidence(str(error), (api_key, dsn))) + "</p>"
+            session = checkpoint_session(dsn)
+            try:
+                connection, saver = session.__enter__()
+            except RuntimeError as error:
+                return "<p>" + escape(redact_evidence(str(error), (dsn,))) + "</p>"
+            try:
+                graph = build_graph(model, service, saver)
+            except Exception:
+                session.__exit__(*sys.exc_info())
+                raise RuntimeError("Could not open the inventory agent session. Verify project access.") from None
+            database_session = session
+            thread_id = None
+            runner = ScenarioRunner(graph, service, connection,
+                                    secrets=(api_key, dsn, os.environ["SUPABASE_URL"], os.environ["SUPABASE_KEY"]))
+            return "<p>Inventory and checkpoint access verified. Model tool-calling probe passed.</p>"
+
+        operator_panel([("Open graph session", open_inventory_session)])
     """, "session")
 
     markdown("""
@@ -269,6 +278,43 @@ def build():
     """, "receipt")
 
     markdown("""
+        ## Launch Inventory Manager
+
+        Set Colab Secrets `INVENTORY_UI_STORAGE_SECRET` (at least 32 characters),
+        `INVENTORY_UI_USERNAME`, and `INVENTORY_UI_PASSWORD` (at least 16 characters).
+        After opening the graph session, use the launch button to create a temporary
+        Gradio link protected by the operator login. Keep the link and login private.
+        Use the same browser and URL to restore conversations from PostgreSQL.
+        Use the notebook or browser controls one at a time and stop the UI when finished.
+    """)
+    code("""
+        if globals().get("runner") is not None:
+            def open_inventory_manager():
+                global inventory_gradio_app
+                with runner.operation():
+                    if globals().get("inventory_gradio_app") is not None:
+                        return "<p>Inventory Manager is already running.</p>"
+                    try:
+                        inventory_gradio_app = launch_inventory_ui(runner, share=True, prevent_thread_lock=True)
+                    except InventoryInputError as error:
+                        return "<p>" + escape(str(error)) + "</p>"
+                    except Exception:
+                        return "<p>Could not open the protected link. Check the three Inventory Manager secrets and tunnel availability.</p>"
+                    return "<p>Open the protected link and sign in as the operator.</p>"
+
+            def stop_inventory_manager():
+                global inventory_gradio_app
+                with runner.operation():
+                    if globals().get("inventory_gradio_app") is not None:
+                        inventory_gradio_app.close()
+                        inventory_gradio_app = None
+                return "<p>Inventory Manager is stopped.</p>"
+
+            operator_panel([("Launch protected Inventory Manager", open_inventory_manager),
+                            ("Stop Inventory Manager", stop_inventory_manager)])
+    """, "launch-inventory-ui")
+
+    markdown("""
         ## Close the graph session
 
         Close only when finished. Running this cell displays a button without closing the session.
@@ -276,13 +322,19 @@ def build():
     code("""
         close_session_now = False
         if close_session_now and database_session is not None:
+            if globals().get("inventory_gradio_app") is not None:
+                inventory_gradio_app.close()
+                inventory_gradio_app = None
             database_session.__exit__(None, None, None)
             database_session = None
             print("Checkpoint connection closed.")
         if globals().get("runner") is not None:
             def close_graph_session():
-                global database_session
+                global database_session, inventory_gradio_app
                 with runner.operation():
+                    if globals().get("inventory_gradio_app") is not None:
+                        inventory_gradio_app.close()
+                        inventory_gradio_app = None
                     database_session.__exit__(None, None, None)
                     database_session = None
                 return "<p>Checkpoint connection closed.</p>"

@@ -15,7 +15,8 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 
-LOCAL = {"inventory_service", "inventory_tools", "inventory_agent", "notebook_utilities", "notebook_runner", "build_notebook"}
+LOCAL = {"inventory_service", "inventory_tools", "inventory_agent", "notebook_utilities",
+         "notebook_runner", "inventory_ui", "build_notebook"}
 
 
 class DenyLocalImports(importlib.abc.MetaPathFinder):
@@ -51,11 +52,17 @@ for index, cell in enumerate(notebook["cells"]):
         inline_cells += 1
     if "inline-runner" in tags:
         exec(compiled, app)
+    if "inline-inventory-ui" in tags or "launch-inventory-ui" in tags:
+        exec(compiled, app)
 assert inline_cells == 3 and LOCAL.isdisjoint(sys.modules)
+assert callable(app["create_inventory_ui"]) and "inventory_gradio_app" not in app
 session_source = next("".join(cell["source"]) for cell in notebook["cells"]
                       if "session" in cell["metadata"].get("tags", []))
 assert session_source.index("service.list_inventory()") < session_source.index("validated_openai_model(")
 assert session_source.index("validated_openai_model(") < session_source.index("build_graph(")
+buttons = {}
+exec(session_source, {"operator_panel": lambda actions: buttons.update(actions)})
+assert list(buttons) == ["Open graph session"]
 all_source = "\n".join("".join(cell["source"]) for cell in notebook["cells"])
 secret_formats = (
     r"\bsk-(?:proj-)?[A-Za-z0-9_-]{18,}",
@@ -118,6 +125,7 @@ write_args = {"run_id": RUN, "idempotency_key": "injection:north",
 def first_turn(saver):
     model = ScriptedModel(call("list_inventory", "read-1"),
                           call("create_purchase_order", "write-1", **write_args),
+                          call("log_decision", "wrong-run", run_id=str(UUID(int=0)), rationale="Wrong run"),
                           AIMessage(content="Analysis finished."))
     graph = app["build_graph"](model, service, saver)
     assert {"__start__", "agent", "tools", "__end__"} <= graph.get_graph().nodes.keys()
@@ -130,7 +138,10 @@ def first_turn(saver):
     messages = app["read_thread"](graph, thread)
     rejection = next(m for m in messages if isinstance(m, ToolMessage) and m.tool_call_id == "write-1")
     assert rejection.status == "error" and "analysis-only" in rejection.content
+    wrong_run = next(m for m in messages if isinstance(m, ToolMessage) and m.tool_call_id == "wrong-run")
+    assert wrong_run.status == "error" and "thread's current run ID" in wrong_run.content
     assert all(name != "inventory_create_draft" for name, _ in stub.calls)
+    assert all(name != "inventory_record_decision" for name, _ in stub.calls)
     return graph
 
 

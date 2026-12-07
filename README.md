@@ -14,8 +14,8 @@ Implement the tasks in order on `exercise-2-development`:
 
 The [preparation prompt](docs/exercise-2-preparation-prompt.md) is saved separately.
 The four instructor prompts are transcribed from the supplied Homework 5 instructions
-in [prompts/](prompts/). Save the next implementation prompt as
-`prompts/05-gradio-ui.txt` when Task 1 begins.
+in [prompts/](prompts/). The Task 1 request is preserved in
+[`prompts/05-gradio-ui.txt`](prompts/05-gradio-ui.txt).
 
 After each task, run `python -m pytest -q`, regenerate the notebook with
 `python build_notebook.py`, and verify synchronization with
@@ -27,6 +27,99 @@ The assignment calls for extending our existing Homework 5 Supabase project. Dec
 how to isolate Homework 6 before any hosted database changes. Save schema changes
 as new migrations. Keep credentials in environment variables or Colab Secrets.
 Reset and clock controls remain operator actions outside the model tool registry.
+
+## Task 1 · Inventory Manager
+
+Use the interface to chat with the existing inventory agent, review purchase orders
+and stock, and control the simulated scenario and clock. The dashboard shows the
+current run. Active purchase orders include drafts and sent orders. Remaining
+budget uses the database's reservations, including completed purchases.
+
+### Run locally
+
+Create a Python 3.12 or 3.13 virtual environment and install the locked dependencies.
+The UI adds Gradio 6.32.0 and its transitive packages. All original package versions
+remain pinned.
+
+```sh
+python -m pip install -r requirements.lock
+python inventory_ui.py
+```
+
+Supply `OPENAI_API_KEY`, `OPENAI_MODEL`, `SUPABASE_URL`, `SUPABASE_KEY`,
+`SUPABASE_DB_URI`, and `INVENTORY_UI_STORAGE_SECRET` through the environment.
+Generate a random storage secret of at least 32 characters and reuse it for the same
+application. The database URI uses the selected project's SSL session pooler
+and its authorized checkpoint/operator role. Startup tests access to the chosen
+model with the existing tool-calling probe. Open [the local UI](http://127.0.0.1:7860)
+on the same machine. The local launcher binds to loopback and creates no tunnel.
+
+### Run in Colab
+
+Open the [generated notebook](https://colab.research.google.com/github/mai3399-blip/AI-agent-HW6/blob/exercise-2-development/inventory_agent_colab.ipynb)
+with access to the private repository. Set the same values in Colab Secrets.
+Also grant the notebook access to `INVENTORY_UI_USERNAME` and a private
+`INVENTORY_UI_PASSWORD` of at least 16 characters. Use **Open graph session** after
+Run All, then run the cells below it to display their controls. Use **Launch
+protected Inventory Manager** to create the temporary link and sign in. Use
+**Stop Inventory Manager** or close the graph session when finished.
+
+The tunnel is reachable from the internet and requires the configured Gradio
+login. It is for one trusted operator with access to the simulation. Keep the
+link and login private. Gradio's password gate is intended for a temporary
+exercise session with a shared operator identity. Keep Homework 5 and Homework 6
+from operating on the same hosted simulation at the same time.
+
+### Use the interface
+
+- Send or press Enter. Leave simulated replenishment unchecked for analysis-only
+  requests. The model can create and send simulated orders during a replenishment
+  turn under the existing graph and database constraints.
+- Select a scenario, confirm replacement, and click **Reset scenario**. Selection
+  alone leaves the active run in place. A confirmed reset starts a fresh thread.
+- Enter a positive whole number of days and click **Advance clock**. The result
+  reports actual receipts. Use **Refresh data** to read the current state again.
+- Reload the same browser origin to resume the active conversation. **Saved
+  conversations** restores the checkpoint history and **New conversation** starts
+  a thread on the current run. A previous run's conversation is read-only.
+- If the URL will change, use **Move a saved conversation** to keep a private
+  signed code from a conversation with saved messages. On the new URL use
+  **Restore from code** with the same storage secret and PostgreSQL database.
+
+The browser keeps at most 40 signed conversation pointers for its origin.
+LangGraph in PostgreSQL holds the messages. Clearing browser storage removes
+the local list. A changed storage secret invalidates old pointers and codes.
+Treat the codes as private references to conversation history within this
+operator app.
+
+### Discussion
+
+**Why are reset and clock advancement operator controls?** They can replace a
+run or advance time for every conversation using the simulation. The UI confirms
+reset, checks the displayed run, and calls the notebook operator utilities.
+None of these controls is in the 13-tool model registry.
+
+**What should the interface show while tools are running?** A processing
+indicator and only the calls the graph actually emits. Tool calls become
+completed or failed when results arrive. The trace exposes the sanitized
+messages, calls, arguments, and results. A failure may follow a write, so the
+UI reads the simulation again before the operator retries.
+
+**How does a reload continue the same conversation?** The browser returns its
+signed pointer after reload. The app validates it and loads the latest
+LangGraph checkpoint for that thread ID. The simulation run encoded in the ID
+determines whether another turn is allowed.
+
+**How does the UI use the same agent and database?** The notebook launcher
+hands its existing graph, service, and checkpoint connection to Inventory Manager.
+The local launcher uses the same constructors and database configuration.
+Both use the runner's operation lock and PostgreSQL advisory lock to coordinate
+simulation actions.
+
+See the [Task 1 acceptance matrix](docs/task-1-acceptance.md) for test commands,
+evidence, and the live Colab checks.
+
+## Homework 5 reference
 
 The material below documents Homework 5, including its live scenario results. Add
 future Homework 6 run evidence to `scenarios.md`. The educational Academy in

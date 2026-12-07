@@ -123,13 +123,14 @@ def test_generated_operator_cells_only_register_actions(runner, monkeypatch):
     scope = {"runner": app, "database_session": object(), "SCENARIOS": operator.SCENARIOS,
              "operator_panel": lambda actions, *_: configured.extend(label for label, _ in actions),
              "scenario_panel": lambda *_: configured.append("Scenario runner")}
-    skip = {"setup", "inline-application", "inline-runner", "session"}
+    skip = {"setup", "inline-application", "inline-runner", "inline-inventory-ui", "session"}
     for cell in build()["cells"]:
         if cell["cell_type"] == "code" and not (set(cell["metadata"]["tags"]) & skip):
             assert not cell["outputs"] and cell["execution_count"] is None
             exec("".join(cell["source"]), dict(scope))
     assert {"Reset scenario", "Inspect current outcomes", "Send follow-up",
-            "Advance clock", "Receive due orders", "Close graph session", "Scenario runner"} <= set(configured)
+            "Advance clock", "Receive due orders", "Close graph session", "Scenario runner",
+            "Launch protected Inventory Manager", "Stop Inventory Manager"} <= set(configured)
     assert not events
     assert app.thread_id is None
 

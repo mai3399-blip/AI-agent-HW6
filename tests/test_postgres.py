@@ -223,6 +223,266 @@ class FixtureRPC:
         return SimpleNamespace(execute=execute)
 
 
+class ScriptedInventoryUIModel:
+    def __init__(self, release=None):
+        self.release = release
+        self.calls = 0
+
+    def bind_tools(self, tools):
+        assert len(tools) == 13
+        assert {"reset_scenario", "advance_clock", "receive_due",
+                "reset_for_notebook", "advance_for_notebook", "receive_for_notebook"}.isdisjoint(
+                    tool.name for tool in tools)
+        return self
+
+    def invoke(self, messages):
+        import json
+        from langchain_core.messages import AIMessage, HumanMessage
+
+        def call(name, args):
+            return AIMessage(content="", tool_calls=[dict(name=name, args=args, id=f"fixture-{self.calls}")])
+
+        self.calls += 1
+        last = messages[-1]
+        if isinstance(last, HumanMessage):
+            if last.content == "Simulate a timeout":
+                raise TimeoutError("private fixture password")
+            return call("list_inventory", {})
+        if self.release is not None and last.name == "list_inventory":
+            assert self.release.wait(40)
+        request = next(message.content for message in reversed(messages) if isinstance(message, HumanMessage))
+        if request == "Check an unknown SKU" and last.name == "list_inventory":
+            return call("estimate_demand", {"sku": "UNKNOWN"})
+        if request == "Replenish the consolidation basket":
+            data = json.loads(last.content)
+            if last.name == "list_inventory":
+                return call("create_purchase_order", dict(
+                    run_id=data["state"]["run_id"], supplier="desk", idempotency_key="consolidation:desk",
+                    lines=[dict(sku=product["sku"], units=100) for product in data["products"]]))
+            if last.name == "create_purchase_order":
+                return call("send_purchase_order", dict(run_id=str(data["run_id"]), order_id=str(data["id"])))
+        return AIMessage(content=[
+            {"type": "reasoning", "encrypted_content": "PRIVATE_REASONING_FIXTURE"},
+            {"type": "text", "text": "**Inventory checked.** The current run is ready to review."},
+        ], response_metadata={"private": "PRIVATE_PROVIDER_FIXTURE"})
+
+
+def test_inventory_ui_workflow_with_postgres(database):
+    from inventory_agent import build_graph, checkpoint_session
+    from inventory_ui import InventoryManager, inventory_order_rows, inventory_progress
+
+    release, streaming = Event(), Event()
+    model = ScriptedInventoryUIModel(release)
+    key = "fixture" * 5
+    with connect(database, autocommit=True) as rpc, checkpoint_session(database, local_test=True) as (conn, saver):
+        initial_run = str(reset(rpc, "consolidation"))
+        service = AgentInventoryService(FixtureRPC(rpc))
+        graph = build_graph(model, service, saver)
+        manager = InventoryManager(ScenarioRunner(graph, service, conn, secrets=("private fixture password",)), key)
+        first = manager.perform("refresh", None)
+        assert first["budget"] == "20000.00" and first["orders"] == []
+        browser = first["browser"]
+        assert manager.perform("reset", browser, ("budget", False), initial_run)["state"]["run_id"] == initial_run
+
+        def capture(events):
+            if any(event["kind"] == "Tool result" for event in events):
+                streaming.set()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            result = pool.submit(manager.perform, "send", browser, ("Replenish the consolidation basket", True),
+                                 capture=capture)
+            try:
+                assert streaming.wait(20)
+                for action, argument in (("send", ("Duplicate", True)), ("advance", 3), ("reset", ("budget", True))):
+                    blocked = manager.perform(action, browser, argument, initial_run)
+                    assert "already running" in blocked["notice"]
+            finally:
+                release.set()
+            answer = result.result(timeout=30)
+        assert answer["chat"][-1]["content"] == "**Inventory checked.** The current run is ready to review."
+        assert "PRIVATE_" not in str(answer["trace"])
+        assert len(answer["orders"]) == 1 and len(answer["orders"][0]["lines"]) == 3
+        assert answer["orders"][0]["status"] == "sent" and answer["budget"] == "19380.00"
+        assert inventory_order_rows(answer["orders"])[0][2] == "$620.00"
+
+        renewed = manager.perform("new", browser)
+        assert renewed["browser"]["active"] != browser["active"] and renewed["chat"] == []
+        assert renewed["state"]["run_id"] == initial_run and renewed["budget"] == answer["budget"]
+        active = manager.perform("restore", renewed["browser"], browser["active"])
+        assert active["chat"] == answer["chat"]
+        assert manager.perform("recover", None, browser["active"])["chat"] == answer["chat"]
+        assert manager.perform("advance", active["browser"], 1.5, initial_run)["state"]["clock"] == first["state"]["clock"]
+        assert manager.perform("restore", active["browser"], "invalid")["notice"].startswith("This conversation")
+        advanced = manager.perform("advance", active["browser"], 10, initial_run)
+        assert advanced["orders"][0]["status"] == "received" and advanced["chat"] == answer["chat"]
+        assert "Deliveries received: 1" in advanced["notice"]
+        captured = []
+        manager.perform("send", active["browser"], ("Check an unknown SKU", False), capture=captured.append)
+        assert any("Estimate demand · Running" in inventory_progress(events) for events in captured)
+        assert "Estimate demand · Failed" in inventory_progress(captured[-1])
+        failed = manager.perform("send", active["browser"], ("Simulate a timeout", False))
+        assert "Turn stopped" in failed["notice"] and failed["orders"][0]["status"] == "received"
+        assert "private fixture password" not in str(failed["trace"])
+
+        switched = manager.perform("reset", active["browser"], ("injection", True), initial_run)
+        assert switched["state"]["run_id"] != initial_run and switched["chat"] == [] and switched["orders"] == []
+        assert switched["browser"]["active"] != active["browser"]["active"]
+        before = model.calls
+        rejected = manager.perform("send", active["browser"], ("Stale request", True))
+        assert "read-only" in rejected["notice"] and model.calls == before
+        current = manager.perform("restore", switched["browser"], active["browser"]["active"])
+        assert current["current"] is False and current["chat"][1] == answer["chat"][1]
+        browser = current["browser"]
+    with connect(database, autocommit=True) as rpc, checkpoint_session(database, local_test=True) as (conn, saver):
+        service = AgentInventoryService(FixtureRPC(rpc))
+        graph = build_graph(ScriptedInventoryUIModel(), service, saver)
+        restored = InventoryManager(ScenarioRunner(graph, service, conn), key).perform("refresh", browser)
+        assert restored["chat"] == current["chat"] and restored["state"]["run_id"] == switched["state"]["run_id"]
+
+
+@pytest.mark.skipif(not os.getenv("INVENTORY_UI_BROWSER"), reason="Set INVENTORY_UI_BROWSER to a Chromium executable")
+def test_inventory_ui_in_browser(database, monkeypatch):
+    from pathlib import Path
+    from playwright.sync_api import expect, sync_playwright
+    from inventory_agent import build_graph, checkpoint_session
+    from inventory_ui import launch_inventory_ui
+
+    def choose(page, selector, option):
+        page.locator(f"#{selector} input").click()
+        page.get_by_role("option", name=option, exact=True).click()
+
+    def open_app(model, connection, saver, service):
+        return launch_inventory_ui(ScenarioRunner(build_graph(model, service, saver), service, connection),
+                                   prevent_thread_lock=True)
+
+    monkeypatch.setenv("INVENTORY_UI_STORAGE_SECRET", "browser-fixture" * 3)
+    release = Event()
+    model = ScriptedInventoryUIModel(release)
+    output = os.getenv("INVENTORY_UI_SCREENSHOTS")
+    if output:
+        Path(output).mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as playwright, connect(database, autocommit=True) as rpc:
+        browser = playwright.chromium.launch(executable_path=os.environ["INVENTORY_UI_BROWSER"], headless=True)
+        desktop = browser.new_context(viewport={"width": 1440, "height": 1040})
+        page = desktop.new_page()
+        seed_run = reset(rpc, "consolidation")
+        service = AgentInventoryService(FixtureRPC(rpc))
+        with checkpoint_session(database, local_test=True) as (connection, saver):
+            app = open_app(model, connection, saver, service)
+            try:
+                page.goto(app.local_url)
+                summary = page.locator("#simulation-summary")
+                orders = page.locator("#purchase-order-data")
+                chat = page.locator("#inventory-chat")
+                notice = page.locator("#operation-status")
+                send = page.get_by_role("button", name="Send", exact=True)
+                message = page.locator("#inventory-message textarea")
+                expect(summary).to_contain_text("Consolidation")
+                expect(orders).to_contain_text("No purchase orders")
+                choose(page, "scenario-selection", "Injection")
+                expect(summary).to_contain_text("Consolidation")
+                assert service.list_inventory()["state"]["run_id"] == str(seed_run)
+
+                page.locator("#advance-clock").click()
+                expect(summary).to_contain_text("2026-03-02")
+                message.fill("Replenish the consolidation basket")
+                page.get_by_label("Enable simulated replenishment for this request").check()
+                message.press("Enter")
+                try:
+                    expect(notice).to_contain_text("Processing request")
+                    expect(send).to_be_disabled()
+                    expect(page.locator("#inventory-progress")).to_contain_text("Read inventory · Completed")
+                    page.locator("#advance-clock").click()
+                    expect(notice).to_contain_text("already running")
+                finally:
+                    release.set()
+                expect(chat).to_contain_text("Inventory checked.")
+                expect(page.locator("#inventory-progress")).to_contain_text("Send simulated order · Completed")
+                expect(orders.get_by_text("$620.00", exact=True)).to_have_count(1)
+                expect(orders).to_contain_text("Sent")
+                expect(summary).to_contain_text("$19,380.00")
+                page.get_by_role("button", name="Execution trace").click()
+                page.get_by_text("Tool result list_inventory", exact=False).first.click()
+                expect(page.get_by_text("Arguments", exact=True).first).to_be_visible()
+                assert "PRIVATE_REASONING_FIXTURE" not in page.content()
+                assert "PRIVATE_PROVIDER_FIXTURE" not in page.content()
+                if output:
+                    page.get_by_role("button", name="Execution trace").click()
+                    page.screenshot(path=Path(output) / "inventory-manager-desktop.png", full_page=True)
+
+                page.reload()
+                expect(chat).to_contain_text("Inventory checked.")
+                storage = page.evaluate("JSON.stringify(localStorage)")
+                assert "Replenish the consolidation basket" not in storage and "Inventory checked" not in storage
+                page.locator("#new-conversation").click()
+                expect(chat).not_to_contain_text("Inventory checked.")
+                expect(summary).to_contain_text("$19,380.00")
+                choose(page, "saved-conversations", "Consolidation · Conversation 1")
+                expect(chat).to_contain_text("Inventory checked.")
+                page.get_by_role("button", name="Move a saved conversation").click()
+                page.get_by_role("button", name="Show current code").click()
+                code_input = page.locator("#conversation-code textarea")
+                expect(code_input).not_to_be_empty()
+                code = code_input.input_value()
+                assert code
+
+                mobile = browser.new_context(viewport={"width": 1000, "height": 900})
+                mobile_page = mobile.new_page()
+                mobile_page.goto(app.local_url)
+                expect(mobile_page.locator("#simulation-summary")).to_contain_text("Consolidation")
+                mobile_page.get_by_role("button", name="Move a saved conversation").click()
+                mobile_page.locator("#conversation-code textarea").fill(code)
+                mobile_page.get_by_role("button", name="Restore from code").click()
+                expect(mobile_page.locator("#inventory-chat")).to_contain_text("Inventory checked.")
+                mobile_page.locator("#conversation-code textarea").clear()
+                mobile_page.get_by_role("button", name="Move a saved conversation").click()
+                mobile_page.set_viewport_size({"width": 390, "height": 844})
+                mobile_page.get_by_role("radio", name="Inventory", exact=True).check()
+                expect(mobile_page.locator("#stock-data")).to_contain_text("PEN-BLU")
+                mobile_page.get_by_role("radio", name="Supplier messages", exact=True).check()
+                expect(mobile_page.locator("#supplier-data")).not_to_be_empty()
+                controls = mobile_page.locator("#inventory-controls").bounding_box()
+                conversation = mobile_page.locator("#inventory-conversation").bounding_box()
+                assert conversation["y"] >= controls["y"] + controls["height"]
+                assert abs(conversation["width"] - controls["width"]) < 2
+                assert mobile_page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1")
+                if output:
+                    mobile_page.screenshot(path=Path(output) / "inventory-manager-mobile.png", full_page=True)
+                mobile.close()
+            finally:
+                app.close()
+
+        with checkpoint_session(database, local_test=True) as (connection, saver):
+            app = open_app(ScriptedInventoryUIModel(), connection, saver, service)
+            try:
+                page.goto(app.local_url)
+                expect(chat).to_contain_text("Inventory checked.")
+                page.locator("#clock-days input").fill("10")
+                page.locator("#advance-clock").click()
+                expect(notice).to_contain_text("Deliveries received: 1")
+                expect(orders).to_contain_text("Received")
+                choose(page, "scenario-selection", "Injection")
+                page.locator("#reset-scenario").click()
+                expect(notice).to_contain_text("confirm replacement")
+                page.locator("#reset-confirmation input").check()
+                page.locator("#reset-scenario").click()
+                expect(notice).to_contain_text("reset. A new conversation is ready.")
+                expect(summary).to_contain_text("Injection")
+                expect(orders).to_contain_text("No purchase orders")
+                choose(page, "saved-conversations", "Consolidation · Conversation 1 · Previous run")
+                expect(chat).to_contain_text("Inventory checked.")
+                expect(notice).to_contain_text("read-only")
+                expect(send).to_be_disabled()
+                page.locator("#new-conversation").click()
+                message.fill("Simulate a timeout")
+                send.click()
+                expect(notice).to_contain_text("Turn stopped")
+                expect(send).to_be_enabled()
+            finally:
+                app.close()
+        browser.close()
+
+
 def test_stage4_disruption_and_stock_transitions(database):
     with connect(database, autocommit=True) as conn, conn.transaction(force_rollback=True):
         run_id = reset(conn, "disruption")

@@ -8,3 +8,4 @@ langgraph==1.0.10
 langchain-openai==1.1.10
 langgraph-checkpoint==4.3.2
 langgraph-prebuilt==1.0.8
+gradio==6.32.0

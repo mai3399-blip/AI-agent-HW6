@@ -130,14 +130,18 @@ def build_graph(model, service: AgentInventoryService, saver):
     def guard(request, execute):
         call = request.tool_call
         name = call["name"]
+        writes = {"create_purchase_order", "send_purchase_order", "log_decision"}
 
         def rejected(reason):
             return ToolMessage(content=reason, name=name, tool_call_id=call["id"], status="error")
 
-        if name in {"create_purchase_order", "send_purchase_order"}:
+        if name in writes:
             config = request.runtime.config["configurable"]
             scenario, current_run = _thread_parts(config["thread_id"])
             args = call["args"]
+            if args.get("run_id") != str(current_run):
+                return rejected("Writes must use the thread's current run ID.")
+        if name in {"create_purchase_order", "send_purchase_order"}:
             if config.get("allow_replenishment") is not True:
                 return rejected("This is an analysis-only turn. No order was written.")
             for message in reversed(request.state["messages"]):
@@ -147,15 +151,13 @@ def build_graph(model, service: AgentInventoryService, saver):
                     break
             else:
                 return rejected("Read current orders with list_inventory before any order write.")
-            if args.get("run_id") != str(current_run):
-                return rejected("Order must use the thread's current run ID.")
             if name == "create_purchase_order" and args.get("idempotency_key") != f"{scenario}:{args.get('supplier')}":
                 return rejected("Use the stable scenario:supplier key for this run.")
 
         try:
             return execute(request)
         except Exception:
-            if name in {"create_purchase_order", "send_purchase_order", "log_decision"}:
+            if name in writes:
                 return rejected("Write outcome is unconfirmed. Inspect current state before any retry; reuse the same order ID or stable key.")
             return rejected("The read or calculation could not be completed. Check the input schema and current inventory run.")
 
